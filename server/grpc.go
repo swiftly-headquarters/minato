@@ -160,8 +160,11 @@ func isGRPC(r *http.Request) bool {
 		return false
 	}
 	mt, _, _ := mime.ParseMediaType(ct)
+	mt = strings.Replace(mt, "application/grpc-web", "application/grpc", 1)
 	return mt == "application/grpc" || strings.HasPrefix(mt, "application/grpc+")
 }
+
+func isGRPCWeb(ct string) bool { return strings.HasPrefix(ct, "application/grpc-web") }
 
 func grpcEscape(msg string) string {
 	if len(msg) > 2000 {
@@ -202,7 +205,14 @@ func grpcOK(w http.ResponseWriter, ct string, payload []byte, meta http.Header) 
 	w.WriteHeader(http.StatusOK)
 	frame := make([]byte, 5, 5+len(payload))
 	binary.BigEndian.PutUint32(frame[1:], uint32(len(payload)))
-	w.Write(append(frame, payload...))
+	frame = append(frame, payload...)
+	if isGRPCWeb(ct) {
+		trailer := "grpc-status:0\r\n"
+		frame = binary.BigEndian.AppendUint32(append(frame, 0x80), uint32(len(trailer)))
+		w.Write(append(frame, trailer...))
+		return
+	}
+	w.Write(frame)
 	h.Set(http.TrailerPrefix+"Grpc-Status", "0")
 }
 
@@ -494,8 +504,8 @@ func (a *API) serveGRPC(w http.ResponseWriter, r *http.Request) {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	var jsonCodec bool
 	switch mt {
-	case "application/grpc", "application/grpc+proto":
-	case "application/grpc+json":
+	case "application/grpc", "application/grpc+proto", "application/grpc-web", "application/grpc-web+proto":
+	case "application/grpc+json", "application/grpc-web+json":
 		jsonCodec = true
 	default:
 		w.WriteHeader(http.StatusUnsupportedMediaType)

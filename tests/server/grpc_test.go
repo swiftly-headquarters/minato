@@ -472,14 +472,14 @@ func TestGRPCCompressionAndLimits(t *testing.T) {
 func TestGRPCOnlyForGRPCContentTypes(t *testing.T) {
 	srv := newGRPCEnv().start(t)
 	req, _ := http.NewRequest("POST", srv.URL+"/minato.API/PostItems", strings.NewReader("{}"))
-	req.Header.Set("Content-Type", "application/grpc-web+proto")
+	req.Header.Set("Content-Type", "application/grpc-webby")
 	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.Header.Get("Grpc-Status") != "" || resp.StatusCode != 404 {
-		t.Fatalf("grpc-web is not gRPC: %d %v", resp.StatusCode, resp.Header)
+		t.Fatalf("a look-alike type is not gRPC: %d %v", resp.StatusCode, resp.Header)
 	}
 	req, _ = http.NewRequest("POST", srv.URL+"/minato.API/PostItems", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/grpc+thrift")
@@ -494,6 +494,43 @@ func TestGRPCOnlyForGRPCContentTypes(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("gRPC is POST only: %d", resp.StatusCode)
+	}
+}
+
+func TestGRPCWebOverHTTP1(t *testing.T) {
+	srv := httptest.NewServer(newGRPCEnv().api) // browsers may use HTTP/1.1
+	t.Cleanup(srv.Close)
+	call := func(ct, method, msg string) (*http.Response, []byte) {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"/minato.API/"+method, ct, bytes.NewReader(frame([]byte(msg), 0)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, b
+	}
+	for _, ct := range []string{"application/grpc-web", "application/grpc-web+proto"} {
+		resp, b := call(ct, "GetItemsById", "\x08\x05")
+		if resp.ProtoMajor != 1 || resp.Header.Get("Content-Type") != ct || len(b) < 5 {
+			t.Fatalf("%s: %d %v %x", ct, resp.ProtoMajor, resp.Header, b)
+		}
+		n := binary.BigEndian.Uint32(b[1:5])
+		msg, rest := b[5:5+n], b[5+n:]
+		if top := parseWire(t, msg); len(top) != 2 || string(top[0].b) != "r7" {
+			t.Fatalf("%s: response message %x", ct, msg)
+		}
+		if want := "\x80\x00\x00\x00\x0fgrpc-status:0\r\n"; string(rest) != want {
+			t.Fatalf("%s: the trailer frame follows the message: %q", ct, rest)
+		}
+	}
+	resp, b := call("application/grpc-web+json", "GetItemsById", `{"id":5}`)
+	if !strings.Contains(string(b), `"name":"item-5"`) || !strings.HasSuffix(string(b), "grpc-status:0\r\n") {
+		t.Fatalf("json codec: %v %q", resp.Header, b)
+	}
+	resp, b = call("application/grpc-web+proto", "GetItemsById", "\x08\x94\x03")
+	if resp.StatusCode != 200 || resp.Header.Get("Grpc-Status") != "5" || len(b) != 0 {
+		t.Fatalf("errors are trailers-only, in the headers: %d %v %q", resp.StatusCode, resp.Header, b)
 	}
 }
 

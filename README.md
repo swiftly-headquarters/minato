@@ -366,7 +366,11 @@ Unknown services and methods are `Unimplemented`, and a message that does not pa
 | `application/grpc`, `application/grpc+proto` | protobuf, what generated clients and `grpcurl` use |
 | `application/grpc+json` | JSON messages with the same field names as REST. It also accepts what `protojson` writes: 64-bit integers as strings and omitted zero values. |
 
-To use JSON from grpc-go, register a codec named `json` (for example one built on `protojson`) and call with `grpc.CallContentSubtype("json")`. gRPC-Web is not supported.
+| `application/grpc-web`, `application/grpc-web+proto`, `application/grpc-web+json` | gRPC-web, for browsers. Works over HTTP/1.1 too. The `grpc-status` trailer is sent as a trailer frame in the body, and errors as headers only. |
+
+To use JSON from grpc-go, register a codec named `json` (for example one built on `protojson`) and call with `grpc.CallContentSubtype("json")`.
+
+From a browser, generate a client with `takumi -input api.proto -output ./sdk -lang typescript` and point it at the server (or leave `baseUrl` empty on the same origin). A page on another origin needs `middleware.CORS` that allows the `x-grpc-web` and `content-type` headers and exposes `grpc-status` and `grpc-message`. `application/grpc-web-text` (base64) is not supported.
 
 ### Protobuf over REST
 

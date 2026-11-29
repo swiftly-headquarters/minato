@@ -131,7 +131,7 @@ status.Code(err), status.Convert(err).Message()
 
 **Status codes:** 400/406/415/422 InvalidArgument, 401 Unauthenticated, 403 PermissionDenied, 404 NotFound, 409 Aborted, 412 and other 4xx FailedPrecondition, 413/429 ResourceExhausted, 408/504/expired deadline DeadlineExceeded, client cancel Cancelled, 501 Unimplemented, 502/503 Unavailable, other 5xx Internal. `grpc-message` is the problem `detail` followed by the validation problems (`body.email: expected format email`). Unknown service or method is Unimplemented.
 
-**Codecs:** `application/grpc` and `application/grpc+proto` are protobuf. `application/grpc+json` is JSON with the REST names; it also accepts `protojson` style (64-bit integers as strings, omitted zeros). From grpc-go register a codec named `json` and use `grpc.CallContentSubtype("json")`. No gRPC-Web.
+**Codecs:** `application/grpc` and `application/grpc+proto` are protobuf. `application/grpc+json` is JSON with the REST names; it also accepts `protojson` style (64-bit integers as strings, omitted zeros). From grpc-go register a codec named `json` and use `grpc.CallContentSubtype("json")`. gRPC-web (`application/grpc-web`, `+proto`, `+json`) works over HTTP/1.1 and HTTP/2 on the same port, so browsers can use takumi's TypeScript gRPC SDK; `grpc-web-text` is not supported.
 
 **Protobuf over REST:** `Content-Type: application/x-protobuf` (also `application/protobuf`, `application/vnd.google.protobuf`) and `Accept: application/x-protobuf`; only the `Body` is protobuf, params stay HTTP. The message is the type of the `body` field in `api.proto`: `curl -s -H 'Accept: application/x-protobuf' host/hello | protoc --decode=pkg.GetHelloResponseBody api.proto`, and `protoc --encode=pkg.UserInput api.proto < in.txt` for requests. Errors stay problem+json. Ties in `Accept` go to JSON, then your own formats, then protobuf. Turn off with `delete(api.Formats, "application/x-protobuf")` and the same on `api.Decoders`.
 
@@ -153,7 +153,7 @@ status.Code(err), status.Convert(err).Message()
 | cannot connect, HTTP/1.1 only | `api.DisableGRPC` is true, or a proxy downgrades to HTTP/1.1 |
 | REST protobuf gives 406/415 | the body type is not representable, or protobuf was removed from `Formats`/`Decoders` |
 
-Not supported: streaming RPCs, reflection, the health service, response compression, gRPC-Web.
+Not supported: streaming RPCs, reflection, the health service, response compression, `grpc-web-text`.
 
 ## Several response types
 
