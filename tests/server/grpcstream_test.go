@@ -25,7 +25,11 @@ type sText struct {
 	Text string `json:"text"`
 }
 
-func streamAPI(t *testing.T) *httptest.Server {
+func streamAPI(t *testing.T) *httptest.Server { return streamAPIWith(t, nil) }
+
+// streamAPIWith starts the server after configure has set up its http.Server: changing the config of a
+// running server is a data race.
+func streamAPIWith(t *testing.T, configure func(*http.Server)) *httptest.Server {
 	t.Helper()
 	api := server.New("t", "1")
 	server.Get(api, "/big", func(_ context.Context, in *struct {
@@ -80,6 +84,9 @@ func streamAPI(t *testing.T) *httptest.Server {
 	})
 	srv := httptest.NewUnstartedServer(api)
 	srv.EnableHTTP2 = true
+	if configure != nil {
+		configure(srv.Config)
+	}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return srv
@@ -227,8 +234,8 @@ func TestGRPCClientStream(t *testing.T) {
 }
 
 func TestGRPCBidiStream(t *testing.T) {
-	srv := streamAPI(t)
-	srv.Config.ReadTimeout = 100 * time.Millisecond // a stream may stay open longer than one request may take
+	// a stream may stay open longer than one request may take
+	srv := streamAPIWith(t, func(s *http.Server) { s.ReadTimeout = 100 * time.Millisecond })
 	pr, pw := io.Pipe()
 	req, _ := http.NewRequest("POST", srv.URL+"/minato.API/Upper", pr)
 	req.Header.Set("Content-Type", grpcJSON)
