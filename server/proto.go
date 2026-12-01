@@ -175,43 +175,6 @@ func (r *registry) kindOf(s *Schema) kind {
 	return kJSON
 }
 
-func (r *registry) protoCheck(s *Schema, where string, seen map[string]bool) error {
-	if s.Ref != "" {
-		name := strings.TrimPrefix(s.Ref, refPrefix)
-		if seen[name] {
-			return nil
-		}
-		seen[name] = true
-	}
-	rs := r.resolve(s)
-	switch r.kindOf(rs) {
-	case kArray:
-		if k := r.kindOf(rs.Items); k == kArray || k == kMap {
-			return fmt.Errorf("%s: protobuf has no arrays of arrays or maps", where)
-		}
-		return r.protoCheck(rs.Items, where+"[]", seen)
-	case kMap:
-		if k := r.kindOf(rs.AdditionalProperties); k == kArray || k == kMap {
-			return fmt.Errorf("%s: protobuf has no maps of arrays or maps", where)
-		}
-		return r.protoCheck(rs.AdditionalProperties, where+"{}", seen)
-	case kMessage:
-		for _, name := range rs.order {
-			if err := r.protoCheck(rs.Properties[name], where+"."+name, seen); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func (r *registry) protoSupport(s *Schema, where string) error {
-	if s == nil {
-		return nil
-	}
-	return r.protoCheck(s, where, map[string]bool{})
-}
-
 func (r *registry) wrapper(s *Schema) (*Schema, bool) {
 	rs := r.resolve(s)
 	if rs.Type == "object" && (len(rs.Properties) > 0 || rs.AdditionalProperties == nil) {
@@ -324,7 +287,7 @@ func (r *registry) encodeField(b []byte, num int, ps *Schema, v any, depth int) 
 				return nil, errors.New("null items cannot be encoded")
 			}
 			var err error
-			if b, err = r.encodeField(b, num, rs.Items, x, depth); err != nil {
+			if b, err = r.encodeItem(b, num, rs.Items, x, depth); err != nil {
 				return nil, err
 			}
 		}
@@ -339,7 +302,7 @@ func (r *registry) encodeField(b []byte, num int, ps *Schema, v any, depth int) 
 			entry := appendLen(nil, 1, []byte(key))
 			if val := m[key]; val != nil {
 				var err error
-				if entry, err = r.encodeField(entry, 2, rs.AdditionalProperties, val, depth); err != nil {
+				if entry, err = r.encodeItem(entry, 2, rs.AdditionalProperties, val, depth); err != nil {
 					return nil, err
 				}
 			}
@@ -366,6 +329,20 @@ func (r *registry) encodeField(b []byte, num int, ps *Schema, v any, depth int) 
 		b = binary.AppendUvarint(b, uint64(num)<<3|uint64(wireOf(k)))
 		return appendScalar(b, k, v)
 	}
+}
+
+// encodeItem writes a list item or map value. A list or map there has no protobuf form, so it travels
+// inside a message whose only field is value = 1.
+func (r *registry) encodeItem(b []byte, num int, s *Schema, v any, depth int) ([]byte, error) {
+	if k := r.kindOf(s); k != kArray && k != kMap {
+		return r.encodeField(b, num, s, v, depth)
+	}
+	w, _ := r.wrapper(s)
+	sub, err := r.encodeMessage(nil, w, map[string]any{"value": v}, depth+1)
+	if err != nil {
+		return nil, err
+	}
+	return appendLen(b, num, sub), nil
 }
 
 func asInt(v any) (int64, error) {
@@ -730,6 +707,17 @@ func (r *registry) decodeSingle(k kind, s *Schema, v wireValue, depth int) (any,
 		return x, nil
 	case kMessage:
 		return r.decodeMessage(r.resolve(s), v.payload, depth+1)
+	case kArray, kMap: // a nested list or map, wrapped by encodeItem
+		w, _ := r.wrapper(s)
+		m, err := r.decodeMessage(w, v.payload, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		if x, ok := m["value"]; ok {
+			return x, nil
+		}
+		z, _ := zeroOf(k)
+		return z, nil
 	}
 	return nil, fmt.Errorf("protobuf: cannot decode kind %d", k)
 }

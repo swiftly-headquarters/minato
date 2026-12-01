@@ -40,7 +40,8 @@ func Error422(detail string, errs ...*ErrorDetail) error { return NewError(422, 
 
 func WriteError(w http.ResponseWriter, err error) { writeError(context.Background(), w, err) }
 
-func writeError(ctx context.Context, w http.ResponseWriter, err error) {
+// problem is the error a client sees for err.
+func problem(ctx context.Context, err error) *ErrorModel {
 	var em *ErrorModel
 	switch {
 	case errors.As(err, &em):
@@ -50,6 +51,11 @@ func writeError(ctx context.Context, w http.ResponseWriter, err error) {
 		slog.ErrorContext(ctx, "minato: unhandled error", "err", err)
 		em = NewError(http.StatusInternalServerError, "")
 	}
+	return em
+}
+
+func writeError(ctx context.Context, w http.ResponseWriter, err error) {
+	em := problem(ctx, err)
 	b, err := json.Marshal(em)
 	if err != nil {
 		em = NewError(http.StatusInternalServerError, "")

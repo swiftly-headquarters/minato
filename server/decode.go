@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"strings"
+	"unicode/utf8"
 )
 
 type Decoder func(data []byte) (any, error)
@@ -14,6 +15,10 @@ type Decoder func(data []byte) (any, error)
 var errUnsupportedMedia = errors.New("unsupported media type")
 
 func decodeJSON(data []byte) (any, error) {
+	// RFC 8259 requires UTF-8; encoding/json would replace bad bytes with U+FFFD without a word.
+	if !utf8.Valid(data) {
+		return nil, errors.New("invalid UTF-8")
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc any

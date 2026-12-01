@@ -2,18 +2,39 @@ package server
 
 import (
 	"cmp"
+	"encoding/binary"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 )
 
+type protoField struct {
+	ident, json string
+	label       string // "", "optional" or "repeated"
+	typ         string // a scalar type or a message name; the value type of a map
+	isMap       bool
+	num         int
+	note        string
+}
+
+type protoMsg struct {
+	name   string
+	fields []protoField
+}
+
+type protoRPC struct {
+	name, comment, req, resp   string
+	clientStream, serverStream bool
+}
+
 type protoGen struct {
 	r     *registry
 	taken map[string]bool
 	refs  map[string]string
-	msgs  []string
+	msgs  []protoMsg
 }
 
 func (g *protoGen) reserve(name string) string {
@@ -48,12 +69,13 @@ func (g *protoGen) scalar(k kind) string {
 	return "double"
 }
 
+// typeOf is the type of a field; for lists the item type and for maps the value type.
 func (g *protoGen) typeOf(ps *Schema, hint string) string {
 	switch k := g.r.kindOf(ps); k {
 	case kArray:
-		return g.typeOf(g.r.resolve(ps).Items, hint)
+		return g.itemType(g.r.resolve(ps).Items, hint)
 	case kMap:
-		return "map<string, " + g.typeOf(g.r.resolve(ps).AdditionalProperties, hint) + ">"
+		return g.itemType(g.r.resolve(ps).AdditionalProperties, hint)
 	case kMessage:
 		if ps.Ref != "" {
 			ref := strings.TrimPrefix(ps.Ref, refPrefix)
@@ -71,6 +93,18 @@ func (g *protoGen) typeOf(ps *Schema, hint string) string {
 	default:
 		return g.scalar(k)
 	}
+}
+
+// itemType is the type of a list item or map value: a nested list or map becomes a message { value = 1 },
+// as encodeItem writes it.
+func (g *protoGen) itemType(s *Schema, hint string) string {
+	if k := g.r.kindOf(s); k == kArray || k == kMap {
+		w, _ := g.r.wrapper(s)
+		n := g.reserve(hint + "Item")
+		g.message(n, w)
+		return n
+	}
+	return g.typeOf(s, hint)
 }
 
 func jsonKey(ident string) string {
@@ -105,64 +139,57 @@ func defaultJSONName(ident string) string {
 
 func (g *protoGen) message(name string, s *Schema) {
 	slot := len(g.msgs)
-	g.msgs = append(g.msgs, "")
-	var b strings.Builder
-	fmt.Fprintf(&b, "message %s {\n", name)
+	g.msgs = append(g.msgs, protoMsg{name: name})
 	required := map[string]bool{}
 	for _, n := range s.Required {
 		required[n] = true
 	}
 	idents := map[string]bool{}
+	var fields []protoField
 	for _, fname := range s.order {
 		ps := s.Properties[fname]
 		k := g.r.kindOf(ps)
-		typ := g.typeOf(ps, name+camel(fname))
-		label := ""
+		f := protoField{typ: g.typeOf(ps, name+camel(fname)), isMap: k == kMap, num: s.nums[fname], json: fname}
 		switch {
 		case k == kArray:
-			label = "repeated "
+			f.label = "repeated"
 		case k != kMap && k != kMessage && !required[fname]:
-			label = "optional "
+			f.label = "optional"
 		}
-		note := ""
 		if k == kJSON {
-			note = " // JSON text"
+			f.note = " // JSON text"
 		}
-		ident := uniqueIdent(protoIdent(fname), idents)
-		opt := ""
-		if defaultJSONName(ident) != fname {
-			opt = fmt.Sprintf(" [json_name = %q]", fname)
-		}
-		fmt.Fprintf(&b, "  %s%s %s = %d%s;%s\n", label, typ, ident, s.nums[fname], opt, note)
+		f.ident = uniqueIdent(protoIdent(fname), idents)
+		fields = append(fields, f)
 	}
-	b.WriteString("}\n")
-	g.msgs[slot] = b.String()
+	g.msgs[slot].fields = fields
 }
 
-func (a *API) ProtoFile() string {
+// protoSpec describes the service and its messages, for ProtoFile and for reflection.
+func (a *API) protoSpec() (pkg, svc string, rpcs []protoRPC, msgs []protoMsg) {
 	g := &protoGen{r: a.reg, taken: map[string]bool{}, refs: map[string]string{}}
-	pkg, svc := "", a.GRPCService
+	svc = a.GRPCService
 	if i := strings.LastIndex(a.GRPCService, "."); i >= 0 {
 		pkg, svc = a.GRPCService[:i], a.GRPCService[i+1:]
 	}
-	names := make([]string, 0, len(a.grpcMethods))
-	for n := range a.grpcMethods {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	var rpcs strings.Builder
-	for _, n := range names {
+	for _, n := range slices.Sorted(maps.Keys(a.grpcMethods)) {
 		m := a.grpcMethods[n]
-		route := m.op.Method + " " + m.op.Path
-		if m.protoErr != nil {
-			fmt.Fprintf(&rpcs, "  // %s: %s is only available as application/grpc+json (%v)\n", route, n, m.protoErr)
-			continue
+		rpc := protoRPC{name: n, comment: m.op.Method + " " + m.op.Path, clientStream: m.clientStream, serverStream: m.serverStream}
+		if m.native != nil {
+			rpc.comment = cmp.Or(m.op.Summary, "gRPC only")
+			rpc.req, rpc.resp = g.typeOf(m.req, n+"Request"), g.typeOf(m.resp, n+"Response")
+		} else {
+			rpc.req, rpc.resp = g.reserve(n+"Request"), g.reserve(n+"Response")
+			g.message(rpc.req, m.req)
+			g.message(rpc.resp, cmp.Or(m.stream, m.resp))
 		}
-		req, resp := g.reserve(n+"Request"), g.reserve(n+"Response")
-		g.message(req, m.req)
-		g.message(resp, m.resp)
-		fmt.Fprintf(&rpcs, "  // %s\n  rpc %s(%s) returns (%s);\n", route, n, req, resp)
+		rpcs = append(rpcs, rpc)
 	}
+	return pkg, cmp.Or(svc, "API"), rpcs, g.msgs
+}
+
+func (a *API) ProtoFile() string {
+	pkg, svc, rpcs, msgs := a.protoSpec()
 	var b strings.Builder
 	b.WriteString("// Generated by minato from the registered operations.\n")
 	b.WriteString("// Field numbers follow struct field order. Pin them with a `proto:\"N\"` struct tag before publishing.\n")
@@ -170,9 +197,112 @@ func (a *API) ProtoFile() string {
 	if pkg != "" {
 		fmt.Fprintf(&b, "package %s;\n\n", pkg)
 	}
-	fmt.Fprintf(&b, "service %s {\n%s}\n", cmp.Or(svc, "API"), rpcs.String())
-	for _, m := range g.msgs {
-		b.WriteString("\n" + m)
+	fmt.Fprintf(&b, "service %s {\n", svc)
+	stream := map[bool]string{true: "stream "}
+	for _, r := range rpcs {
+		fmt.Fprintf(&b, "  // %s\n  rpc %s(%s%s) returns (%s%s);\n", r.comment, r.name, stream[r.clientStream], r.req, stream[r.serverStream], r.resp)
+	}
+	b.WriteString("}\n")
+	for _, m := range msgs {
+		fmt.Fprintf(&b, "\nmessage %s {\n", m.name)
+		for _, f := range m.fields {
+			label, typ, opt := "", f.typ, ""
+			if f.label != "" {
+				label = f.label + " "
+			}
+			if f.isMap {
+				typ = "map<string, " + typ + ">"
+			}
+			if defaultJSONName(f.ident) != f.json {
+				opt = fmt.Sprintf(" [json_name = %q]", f.json)
+			}
+			fmt.Fprintf(&b, "  %s%s %s = %d%s;%s\n", label, typ, f.ident, f.num, opt, f.note)
+		}
+		b.WriteString("}\n")
 	}
 	return b.String()
+}
+
+// Field types of google.protobuf.FieldDescriptorProto.
+var descTypes = map[string]uint64{"double": 1, "float": 2, "int64": 3, "uint64": 4, "int32": 5, "bool": 8, "string": 9, "bytes": 12, "uint32": 13}
+
+const descTypeMessage = 11
+
+func appendVarintField(b []byte, num int, v uint64) []byte {
+	return binary.AppendUvarint(binary.AppendUvarint(b, uint64(num)<<3), v)
+}
+
+// fileDescriptor is api.proto as a serialized google.protobuf.FileDescriptorProto, with the full names of
+// the service, its methods and its messages.
+func (a *API) fileDescriptor() ([]byte, map[string]bool) {
+	pkg, svc, rpcs, msgs := a.protoSpec()
+	full := func(name string) string {
+		if pkg == "" {
+			return name
+		}
+		return pkg + "." + name
+	}
+	typed := func(b []byte, typ, typeName string) []byte {
+		if t, ok := descTypes[typ]; ok {
+			return appendVarintField(b, 5, t)
+		}
+		return appendLen(appendVarintField(b, 5, descTypeMessage), 6, []byte(typeName))
+	}
+	syms := map[string]bool{full(svc): true}
+	b := appendLen(nil, 1, []byte("api.proto"))
+	if pkg != "" {
+		b = appendLen(b, 2, []byte(pkg))
+	}
+	for _, m := range msgs {
+		syms[full(m.name)] = true
+		d := appendLen(nil, 1, []byte(m.name))
+		var oneofs []byte
+		nOneof := uint64(0)
+		for _, f := range m.fields {
+			fd := appendLen(nil, 1, []byte(f.ident))
+			fd = appendVarintField(fd, 3, uint64(f.num))
+			if f.label == "repeated" || f.isMap {
+				fd = appendVarintField(fd, 4, 3)
+			} else {
+				fd = appendVarintField(fd, 4, 1)
+			}
+			if f.isMap {
+				entry := camel(f.ident) + "Entry"
+				e := appendLen(nil, 1, []byte(entry))
+				key := appendVarintField(appendVarintField(appendVarintField(appendLen(nil, 1, []byte("key")), 3, 1), 4, 1), 5, 9)
+				e = appendLen(e, 2, appendLen(key, 10, []byte("key")))
+				val := appendVarintField(appendVarintField(appendLen(nil, 1, []byte("value")), 3, 2), 4, 1)
+				e = appendLen(e, 2, appendLen(typed(val, f.typ, "."+full(f.typ)), 10, []byte("value")))
+				e = appendLen(e, 7, appendVarintField(nil, 7, 1)) // MessageOptions.map_entry
+				d = appendLen(d, 3, e)
+				fd = typed(fd, "", "."+full(m.name)+"."+entry)
+			} else {
+				fd = typed(fd, f.typ, "."+full(f.typ))
+			}
+			fd = appendLen(fd, 10, []byte(f.json))
+			if f.label == "optional" { // proto3 optional: a synthetic oneof per field
+				fd = appendVarintField(appendVarintField(fd, 9, nOneof), 17, 1)
+				oneofs = appendLen(oneofs, 8, appendLen(nil, 1, []byte("_"+f.ident)))
+				nOneof++
+			}
+			d = appendLen(d, 2, fd)
+		}
+		b = appendLen(b, 4, append(d, oneofs...))
+	}
+	s := appendLen(nil, 1, []byte(svc))
+	for _, r := range rpcs {
+		syms[full(svc)+"."+r.name] = true
+		md := appendLen(nil, 1, []byte(r.name))
+		md = appendLen(md, 2, []byte("."+full(r.req)))
+		md = appendLen(md, 3, []byte("."+full(r.resp)))
+		if r.clientStream {
+			md = appendVarintField(md, 5, 1)
+		}
+		if r.serverStream {
+			md = appendVarintField(md, 6, 1)
+		}
+		s = appendLen(s, 2, md)
+	}
+	b = appendLen(b, 6, s)
+	return appendLen(b, 12, []byte("proto3")), syms
 }

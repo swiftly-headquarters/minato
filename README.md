@@ -25,6 +25,7 @@ go get github.com/swiftly-headquarters/minato/server
 | `example/app` | The API shared by both examples: middleware, hello, files, users and admin, served over REST and gRPC. |
 | `example/rest` | The REST example: docs, spec files, uploads, server-sent events, health and metrics, the embedded single-page app. |
 | `example/grpc` | The gRPC example: the shared API, plus `proto` to print the `.proto` file. |
+| `example/mcp` | The MCP example: a small notes API with four tools (one of them an SSE route), sessions, and one route that is not exposed. |
 
 ## Quick start
 
@@ -274,14 +275,14 @@ The gRPC commands below were run against `go run ./example/grpc` (service `minat
 
    Without a running server, `go run ./example/grpc proto api.proto` writes the same file. In code, `api.ProtoFile()` returns the text too. To keep a copy in your repository, write it to a file in a `go generate` step or a test and commit it, then fail CI when it changes.
 
-4. Call it with any gRPC client. The server has no reflection, so tools need the file:
+4. Call it with any gRPC client. The server answers gRPC reflection (v1 and v1alpha), so `grpcurl`, `grpcui` and Postman find the methods by themselves; `-proto api.proto` works too:
 
    ```bash
-   grpcurl -plaintext -proto api.proto -d '{"name":"Ada"}' localhost:8080 minato.example.v1.Example/GetHello
-   grpcurl -plaintext -proto api.proto -H 'authorization: Bearer secret-token-123' -d '{}' localhost:8080 minato.example.v1.Example/GetAdminStats
+   grpcurl -plaintext -d '{"name":"Ada"}' localhost:8080 minato.example.v1.Example/GetHello
+   grpcurl -plaintext -H 'authorization: Bearer secret-token-123' -d '{}' localhost:8080 minato.example.v1.Example/GetAdminStats
    ```
 
-   Drop `-plaintext` when the server uses TLS. `grpcurl -proto api.proto list` shows the services.
+   Drop `-plaintext` when the server uses TLS. `grpcurl -plaintext localhost:8080 list` shows the service. Reflection serves the same description as `GET /api.proto`, but as a call: `api.Use` middleware sees it and can refuse it (auth, rate limits), and group middleware and `Security` do not apply, because it is not an operation. `GET /api.proto` itself is not behind any middleware.
 
 ### How routes become methods
 
@@ -290,13 +291,53 @@ The gRPC commands below were run against `go run ./example/grpc` (service `minat
 | `server.Get(api, "/users/{id}", ...)` with `OperationID` `get-users-by-id` (the default) | method `GetUsersById` on the service `api.GRPCService` |
 | `path`, `query`, `header`, `cookie` fields of the input | fields of the request message, named after the parameter (`X-Trace` becomes `X_Trace`, with a `json_name`) |
 | the input's `Body` | the request field `body` |
+| the input's `Form` fields | fields of the request message; a file field is `bytes` (its content) |
 | `header` fields of the output | fields of the response message |
 | the output's `Body` | the response field `body` |
+| an output `Body` that is `server.SSE` | a server stream of `{id, event, data}` messages, one per event as it is sent |
+| an output `Body` that is an `io.Reader` | a server stream of `{body}` messages, one per write |
 | middleware, `Security` schemes, validation, the handler | unchanged: a call is turned into an ordinary request |
 
 - Two routes that end up with the same method name panic at registration. Set `o.OperationID` on one of them.
-- Multipart forms, streaming bodies (`io.Reader`) and SSE are not exposed. `[]byte` bodies are exposed as `bytes`.
-- A route that protobuf cannot carry (see below) is left out of `api.proto` and can still be called as `application/grpc+json`.
+- `[]byte` bodies are `bytes`. A form route receives the message as a form (multipart when it has files); an uploaded file is named after its field, because a message has no file names.
+- For a streamed route, headers the handler sets become response metadata, and the stream ends with the route.
+
+### Streams
+
+Client-streaming, server-streaming and bidirectional methods have no REST equivalent, so they are registered for gRPC only (no route, not in the OpenAPI document). The messages are plain structs:
+
+```go
+server.GRPCClientStream(api, server.Operation{OperationID: "Sum"}, func(ctx context.Context, recv func() (*Num, error)) (*Num, error) {
+	var total int64
+	for {
+		n, err := recv()
+		if errors.Is(err, io.EOF) { // the client is done sending
+			return &Num{N: total}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		total += n.N
+	}
+})
+
+server.GRPCServerStream(api, server.Operation{OperationID: "Count"}, func(ctx context.Context, in *Num, send func(*Num) error) error {
+	for i := int64(1); i <= in.N; i++ {
+		if err := send(&Num{N: i}); err != nil {
+			return err
+		}
+	}
+	return nil
+})
+
+server.GRPCBidiStream(api, server.Operation{OperationID: "Chat", Security: server.Secured("bearer")},
+	func(ctx context.Context, recv func() (*Msg, error), send func(*Msg) error) error { ... })
+```
+
+- The method is the CamelCase `OperationID`. `Security`, `MaxBodyBytes` (per message) and `Summary` (the comment in `api.proto`) apply; `Method` and `Path` are not used.
+- The API's and the group's middleware run once around the whole call, so auth, rate limits and logging see one request that lasts as long as the stream. `api.ReadTimeout` does not cut a stream the client keeps open; `middleware.Timeout` and `grpc-timeout` still end it.
+- Each received message is validated like a request body (`message.n: expected number >= 1`) and runs its `Validate` hook. A bad message makes `recv` return the error; return it and the call ends with `InvalidArgument`.
+- A returned error ends the call with the same status mapping as unary calls, even after messages were sent. `send` is safe to call from several goroutines and fails once the call has ended.
 
 ### Calling from Go
 
@@ -332,15 +373,28 @@ fmt.Println(status.Code(err), status.Convert(err).Message())
 ```
 
 - **Optional fields** (anything that is a pointer, `Optional`, `Nullable`, has `omitempty` or a `default`) are generated as pointers, so use `proto.String`, `proto.Int64` and so on. Send nothing to get the server's `default`.
-- **Metadata becomes headers.** `authorization`, `idempotency-key`, `x-request-id` and your own keys reach your middleware and security schemes as ordinary request headers, so an API that works over REST works over gRPC with no changes. Binary metadata (`-bin` keys) and the transport headers (`content-type`, `te`, `accept`, `accept-encoding` and the `grpc-*` ones) are not forwarded.
+- **Metadata becomes headers.** `authorization`, `idempotency-key`, `x-request-id` and your own keys reach your middleware and security schemes as ordinary request headers, so an API that works over REST works over gRPC with no changes. Binary metadata (`-bin` keys) arrives base64-encoded, as on the wire. The transport headers (`content-type`, `te`, `accept`, `accept-encoding` and the `grpc-*` ones) are not forwarded.
+- **Response metadata:** headers set by the handler or middleware (`header` output fields, `x-request-id`, CORS headers) are sent back as metadata, except `content-*` and `grpc-*`. A `-bin` header must hold base64 (`base64.RawStdEncoding`).
 - **Deadlines:** the `grpc-timeout` of the call becomes the context deadline of the handler, so `middleware.Timeout` and your own `ctx.Done()` checks work. An expired deadline is `DeadlineExceeded`.
-- **Compression:** requests may be gzip-compressed (`grpc.UseCompressor(gzip.Name)`). Responses are not compressed.
+- **Compression:** requests may be gzip-compressed (`grpc.UseCompressor(gzip.Name)`). When the client accepts gzip (`grpc-accept-encoding`, which grpc-go sends once `google.golang.org/grpc/encoding/gzip` is imported), response messages of 1 KiB or more are gzipped.
 
-Other languages work the same way, because `api.proto` is plain proto3. Only Go and `grpcurl` were run for this guide.
+Other languages work the same way, because `api.proto` is plain proto3. Only Go and `grpcurl` were run for this guide; streams, reflection, error details, `-bin` metadata and compression were run with grpc-go 1.85.
 
 ### Errors and status codes
 
-An error response of the REST API becomes a gRPC status. `grpc-message` carries the problem `detail` followed by the validation problems (`body.email: expected format email`),. With the `RequestID` middleware installed, the id is also sent back as the `x-request-id` response header.
+An error response of the REST API becomes a gRPC status. `grpc-message` carries the problem `detail` followed by the validation problems (`body.email: expected format email`). With the `RequestID` middleware installed, the id is also sent back as the `x-request-id` response header.
+
+Validation problems are also sent as a `google.rpc.Status` in `grpc-status-details-bin`, holding a `google.rpc.BadRequest` with one field violation per problem, so clients read them as typed fields instead of parsing the message:
+
+```go
+for _, d := range status.Convert(err).Details() {
+	if br, ok := d.(*errdetails.BadRequest); ok {
+		for _, v := range br.GetFieldViolations() {
+			fmt.Println(v.GetField(), v.GetDescription()) // body.email expected format email
+		}
+	}
+}
+```
 
 | HTTP status of the handler | gRPC code |
 | --- | --- |
@@ -365,12 +419,12 @@ Unknown services and methods are `Unimplemented`, and a message that does not pa
 | --- | --- |
 | `application/grpc`, `application/grpc+proto` | protobuf, what generated clients and `grpcurl` use |
 | `application/grpc+json` | JSON messages with the same field names as REST. It also accepts what `protojson` writes: 64-bit integers as strings and omitted zero values. |
-
 | `application/grpc-web`, `application/grpc-web+proto`, `application/grpc-web+json` | gRPC-web, for browsers. Works over HTTP/1.1 too. The `grpc-status` trailer is sent as a trailer frame in the body, and errors as headers only. |
+| `application/grpc-web-text`, `+proto`, `+json` | gRPC-web with the body base64-encoded both ways, for clients that cannot read binary responses. |
 
 To use JSON from grpc-go, register a codec named `json` (for example one built on `protojson`) and call with `grpc.CallContentSubtype("json")`.
 
-From a browser, generate a client with `takumi -input api.proto -output ./sdk -lang typescript` and point it at the server (or leave `baseUrl` empty on the same origin). A page on another origin needs `middleware.CORS` that allows the `x-grpc-web` and `content-type` headers and exposes `grpc-status` and `grpc-message`. `application/grpc-web-text` (base64) is not supported.
+From a browser, generate a client with `takumi -input api.proto -output ./sdk -lang typescript` and point it at the server (or leave `baseUrl` empty on the same origin). A page on another origin needs `middleware.CORS` that allows the `x-grpc-web` and `content-type` headers and exposes `grpc-status` and `grpc-message`. Browsers cannot stream a request body, so over gRPC-web only unary and server-streaming methods are usable.
 
 ### Protobuf over REST
 
@@ -424,7 +478,7 @@ Duplicate or reserved numbers panic at registration. Fields without a tag take t
 | `any`, `json.RawMessage`, types with a custom schema | `bytes` holding JSON text |
 
 - **Presence:** a pointer, `Optional`, `Nullable`, a `default` or `omitempty` makes a scalar `optional`, so a client can tell "not sent" from zero. A required scalar that is not on the wire is its zero value, and the validation tags still check it (`minLength:"1"` rejects an empty string). A missing nested message counts as missing and fails if required. A `null` is written as not sent.
-- **Not representable:** lists of lists and maps of lists or maps. For such a route protobuf answers 406 (response) or 415 (request), and the gRPC method is only available as `application/grpc+json`. JSON keeps working.
+- **Lists of lists and maps of lists or maps** (`[][]int32`, `map[string][]string`, `[]map[string]int`) have no protobuf form, so each inner list or map is a message with one field, `value = 1` (`message GridItem { repeated int32 value = 1; }`). The JSON shape does not change.
 - **A body that is not an object** (a bare list, say) is wrapped in a message with one field, `value = 1`.
 - **Unknown fields are skipped**, so an old server accepts messages from a newer client. A field sent with the wrong wire type is a 400.
 - **Encoding:** fields are written in number order, zero required scalars are omitted and numbers are packed, so the bytes equal what the official libraries produce.
@@ -450,14 +504,39 @@ gRPC needs HTTP/2 from the client to minato. A proxy must forward gRPC as such (
 
 | You see | Cause and fix |
 | --- | --- |
-| `server does not support the reflection API` | Pass `-proto api.proto` to `grpcurl`. There is no reflection. |
 | `Unimplemented: unknown method /x.Y/Z` | The service or method name differs from the server's. Compare with `GET /api.proto`: the service is `api.GRPCService` and the method is the CamelCase `OperationID`. |
-| `Unimplemented: protobuf is not available for this method, use application/grpc+json` | The route uses a shape protobuf cannot carry. Change the type or use the JSON codec. |
 | `InvalidArgument: invalid request message` | The client was generated from a different `api.proto`. Regenerate it and pin field numbers. |
 | `InvalidArgument: path parameter "id" is required` | A path field was left empty. |
 | the client cannot connect, or speaks HTTP/1.1 | gRPC needs HTTP/2. Check that `api.DisableGRPC` is false and that no proxy downgrades the connection. |
-| `415` or `406` on a REST protobuf call | The body or response type cannot be protobuf, or protobuf was removed from `api.Formats` or `api.Decoders`. |
+| `415` or `406` on a REST protobuf call | Protobuf was removed from `api.Formats` or `api.Decoders`. |
+| a stream ends with `DeadlineExceeded` | `middleware.Timeout` or the client's deadline is shorter than the stream. Keep `Timeout` off long streams. |
 | `Unauthenticated` for a call that works over REST | Send the credential as metadata (`authorization`), not in the message. |
+
+## MCP tools
+
+Set `MCP: true` on an operation to also expose it as a [Model Context Protocol](https://modelcontextprotocol.io) tool. Once one operation opts in, the API answers MCP's Streamable HTTP transport at `api.MCPPath` (default `/mcp`, `""` turns it off):
+
+```go
+server.Register(api, server.Operation{
+	Method: "GET", Path: "/users/{id}", OperationID: "getUser",
+	Summary: "Get a user", MCP: true,
+}, getUser)
+```
+
+```sh
+claude mcp add --transport http users http://localhost:8080/mcp
+```
+
+- **Tools:** the name is the `OperationID`, the title the `Summary`, and the description is `Description` (or `Summary` if `Description` is empty). Arguments use the same fields as the gRPC request message: path, query, header and cookie parameters by name, plus `body`. The input schema and the `outputSchema` (the shape of `structuredContent`) are self-contained (`$defs`). GET and HEAD tools are marked `readOnlyHint`.
+- **Calls go through the normal HTTP pipeline**, the same way gRPC calls do: middleware, security schemes, validation and the handler run unchanged, and the MCP request's headers (for example `Authorization`) are forwarded. A 2xx response becomes `structuredContent` (`{"body": ...}` plus any response headers) and a JSON text block. An error or a validation problem becomes an `isError` result carrying the problem detail, so the model can see it and fix its call.
+- Tools are opt-in, so destructive routes are not exposed to a model unless you say so. A form route can be a tool too: its fields are arguments, and a file is a base64 string named after its field.
+- **Stream and SSE routes work as tools.** A route whose `Body` is an `io.Reader` returns the bytes base64-encoded in `body`, like a `[]byte` body. A route whose `Body` is `server.SSE` returns `body` as a list of `{id, event, data}` (`data` is the event's text). Both are read only up to `api.MaxBodyBytes`, then the route is cancelled and the result says it was cut off, so an endless stream cannot hang a call or fill memory. They are still not gRPC methods.
+- **Progress:** when the client sends a `progressToken` in `_meta` and accepts `text/event-stream`, a call to an SSE tool is answered as an event stream: one `notifications/progress` per event as it happens (the `message` is the event as JSON), then the result, which holds all the events as usual. Other calls get plain JSON.
+- **Batches:** a JSON array of messages is answered with an array of replies in the same order (notifications have none). A batch holds at most 100 messages and cannot contain `initialize`. Calls in a batch run one after the other and get no progress events.
+- **Sessions** are off by default, so any replica can answer. Set `api.MCPSessionTTL = time.Hour` and `initialize` returns an `Mcp-Session-Id` that later requests must send (missing is 400, unknown or idle for longer than the TTL is 404, and the client must initialize again). `DELETE /mcp` with the id ends the session. A session holds no state and is not a credential: every tool call is authorized by its own headers. At most 10,000 sessions live at once; more `initialize` calls fail until some expire. Sessions are kept in memory, so with several replicas the client needs sticky routing.
+- `GET /mcp` is 405 (no server-initiated stream). Requests with an `Origin` header from another host are refused (403), as the MCP spec requires to block DNS rebinding. The endpoint itself does not go through `api.Use` middleware, so rate-limit it at the edge.
+
+A complete runnable server is in [`example/mcp`](example/mcp/main.go).
 
 ## Several response types
 
@@ -799,6 +878,7 @@ REQUEST_ID_PREFIX=ex go run ./example/rest              # custom request id gene
 TLS_CERT=cert.pem TLS_KEY=key.pem go run ./example/rest # serve HTTPS
 go run ./example/grpc             # the shared API only, served over REST and gRPC on :8080
 go run ./example/grpc proto       # print the .proto file (add a file name to write it)
+go run ./example/mcp              # a notes API with MCP tools at http://localhost:8080/mcp
 ```
 
 ## Development

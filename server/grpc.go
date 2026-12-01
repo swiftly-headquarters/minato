@@ -14,11 +14,13 @@ import (
 	"log/slog"
 	"math"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -39,6 +41,9 @@ const (
 	grpcUnauthenticated  = 16
 )
 
+// Response messages smaller than this are not worth gzipping, even when the client accepts it.
+const grpcCompressMin = 1024
+
 type msgField struct {
 	index  []int
 	num    int
@@ -55,7 +60,29 @@ type grpcMethod struct {
 	resp      *Schema
 	reqNames  []string
 	respNames []string
-	protoErr  error
+
+	clientStream, serverStream bool
+	stream                     *Schema      // each message of a streamed route: an SSE event or a chunk of an io.Reader body
+	native                     http.Handler // a GRPC*Stream method, behind its group's middleware and security
+}
+
+func (m *grpcMethod) route() string {
+	if m.native != nil {
+		return "gRPC stream " + m.op.OperationID
+	}
+	return m.op.Method + " " + m.op.Path
+}
+
+var (
+	sseEventSchema = numbered(&Schema{Type: "object", Required: []string{"data"}, order: []string{"id", "event", "data"}, Properties: map[string]*Schema{
+		"id": {Type: "string"}, "event": {Type: "string"}, "data": {Type: "string"},
+	}})
+	chunkSchema = numbered(&Schema{Type: "object", order: []string{"body"}, Properties: map[string]*Schema{"body": {Type: "string", Format: "byte"}}})
+)
+
+func numbered(s *Schema) *Schema {
+	s.number(nil)
+	return s
 }
 
 func protoIdent(name string) string {
@@ -127,17 +154,26 @@ func bodySchema(f *field) *Schema {
 	return f.schema
 }
 
-func (a *API) addGRPC(op Operation, in *input, out *output) {
-	if in.form || (out.body != nil && (out.body.stream || out.body.sse)) {
-		return
-	}
-	m := &grpcMethod{name: camel(op.OperationID), op: op, in: in, out: out}
+func (a *API) addMethod(m *grpcMethod) {
 	if other, dup := a.grpcMethods[m.name]; dup {
-		panic(fmt.Sprintf("minato: %s %s and %s %s both become the gRPC method %s, give one a different OperationID", op.Method, op.Path, other.op.Method, other.op.Path, m.name))
+		panic(fmt.Sprintf("minato: %s and %s both become the gRPC method %s, give one a different OperationID", m.route(), other.route(), m.name))
 	}
+	a.grpcMethods[m.name] = m
+}
+
+// addGRPC maps a route to a gRPC method: unary, or server streaming when the body is an io.Reader or SSE.
+func (a *API) addGRPC(op Operation, in *input, out *output) *grpcMethod {
+	m := &grpcMethod{name: camel(op.OperationID), op: op, in: in, out: out}
 	var req, resp []msgField
 	for _, p := range in.params {
-		req = append(req, msgField{p.index, p.num, p.name, p.schema})
+		s := p.schema
+		if p.file { // an uploaded file travels as its content
+			s = &Schema{Type: "string", Format: "byte"}
+			if p.schema.Type == "array" {
+				s = &Schema{Type: "array", Items: s}
+			}
+		}
+		req = append(req, msgField{p.index, p.num, p.name, s})
 	}
 	if in.body != nil {
 		req = append(req, msgField{in.body.index, in.body.num, "body", bodySchema(in.body)})
@@ -150,9 +186,17 @@ func (a *API) addGRPC(op Operation, in *input, out *output) {
 	}
 	m.req, m.reqNames = buildMessage(req)
 	m.resp, m.respNames = buildMessage(resp)
-	m.protoErr = cmp.Or(a.reg.protoSupport(m.req, "request"), a.reg.protoSupport(m.resp, "response"))
-	a.grpcMethods[m.name] = m
+	switch {
+	case out.body != nil && out.body.sse:
+		m.serverStream, m.stream = true, sseEventSchema
+	case out.body != nil && out.body.stream:
+		m.serverStream, m.stream = true, chunkSchema
+	}
+	a.addMethod(m)
+	return m
 }
+
+var reflectionServices = map[string]bool{"grpc.reflection.v1.ServerReflection": true, "grpc.reflection.v1alpha.ServerReflection": true}
 
 func isGRPC(r *http.Request) bool {
 	ct := r.Header.Get("Content-Type")
@@ -160,6 +204,7 @@ func isGRPC(r *http.Request) bool {
 		return false
 	}
 	mt, _, _ := mime.ParseMediaType(ct)
+	mt = strings.Replace(mt, "application/grpc-web-text", "application/grpc", 1)
 	mt = strings.Replace(mt, "application/grpc-web", "application/grpc", 1)
 	return mt == "application/grpc" || strings.HasPrefix(mt, "application/grpc+")
 }
@@ -182,38 +227,113 @@ func grpcEscape(msg string) string {
 	return b.String()
 }
 
-func grpcFail(w http.ResponseWriter, ct string, code int, msg string, meta http.Header) {
-	h := w.Header()
-	h.Set("Content-Type", ct)
-	if id := meta.Get("X-Request-Id"); id != "" {
-		h.Set("X-Request-Id", id)
-	}
-	h.Set("Grpc-Status", strconv.Itoa(code))
-	if msg != "" {
-		h.Set("Grpc-Message", grpcEscape(msg))
-	}
-	w.WriteHeader(http.StatusOK)
+// grpcWriter writes the response of a call (messages, then the status) in the framing of its content type.
+// send and finish may be called from several goroutines.
+type grpcWriter struct {
+	w             http.ResponseWriter
+	ct            string
+	web, text, gz bool
+	mu            sync.Mutex
+	started, done bool
 }
 
-func grpcOK(w http.ResponseWriter, ct string, payload []byte, meta http.Header) {
-	h := w.Header()
-	h.Set("Content-Type", ct)
-	h.Set("Grpc-Accept-Encoding", "identity,gzip")
-	if id := meta.Get("X-Request-Id"); id != "" {
-		h.Set("X-Request-Id", id)
+func newGRPCWriter(w http.ResponseWriter, r *http.Request, ct string) *grpcWriter {
+	g := &grpcWriter{w: w, ct: ct, web: isGRPCWeb(ct), text: strings.HasPrefix(ct, "application/grpc-web-text")}
+	for _, e := range strings.Split(r.Header.Get("Grpc-Accept-Encoding"), ",") {
+		g.gz = g.gz || strings.EqualFold(strings.TrimSpace(e), "gzip")
 	}
-	w.WriteHeader(http.StatusOK)
-	frame := make([]byte, 5, 5+len(payload))
-	binary.BigEndian.PutUint32(frame[1:], uint32(len(payload)))
-	frame = append(frame, payload...)
-	if isGRPCWeb(ct) {
-		trailer := "grpc-status:0\r\n"
-		frame = binary.BigEndian.AppendUint32(append(frame, 0x80), uint32(len(trailer)))
-		w.Write(append(frame, trailer...))
+	return g
+}
+
+// head sets the response headers: the handler's headers become metadata, except the transport's own.
+func (g *grpcWriter) head(meta http.Header) {
+	h := g.w.Header()
+	for k, vs := range meta {
+		if !grpcSkipHeaders[k] && !strings.HasPrefix(k, "Grpc-") && !strings.HasPrefix(k, "Content-") {
+			h[k] = vs
+		}
+	}
+	h.Set("Content-Type", g.ct)
+	h.Set("Grpc-Accept-Encoding", "identity,gzip")
+	if g.gz {
+		h.Set("Grpc-Encoding", "gzip")
+	}
+}
+
+func (g *grpcWriter) frame(flag byte, payload []byte) error {
+	f := make([]byte, 5, 5+len(payload))
+	f[0] = flag
+	binary.BigEndian.PutUint32(f[1:], uint32(len(payload)))
+	f = append(f, payload...)
+	if g.text {
+		f = []byte(base64.StdEncoding.EncodeToString(f))
+	}
+	if _, err := g.w.Write(f); err != nil {
+		return err
+	}
+	if err := http.NewResponseController(g.w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
+}
+
+// send writes one message. meta becomes the response headers when it is the first.
+func (g *grpcWriter) send(meta http.Header, payload []byte) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.done {
+		return errors.New("minato: the gRPC call has already ended")
+	}
+	if !g.started {
+		g.head(meta)
+		g.w.WriteHeader(http.StatusOK)
+		g.started = true
+	}
+	var flag byte
+	if g.gz && len(payload) >= grpcCompressMin {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		zw.Write(payload)
+		zw.Close()
+		payload, flag = buf.Bytes(), 1
+	}
+	return g.frame(flag, payload)
+}
+
+// finish ends the call with a status. Before any message it is a trailers-only response. Later calls do nothing.
+func (g *grpcWriter) finish(meta http.Header, code int, msg string, details []byte) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.done {
 		return
 	}
-	w.Write(frame)
-	h.Set(http.TrailerPrefix+"Grpc-Status", "0")
+	g.done = true
+	st := [][2]string{{"Grpc-Status", strconv.Itoa(code)}}
+	if msg != "" {
+		st = append(st, [2]string{"Grpc-Message", grpcEscape(msg)})
+	}
+	if details != nil {
+		st = append(st, [2]string{"Grpc-Status-Details-Bin", base64.RawStdEncoding.EncodeToString(details)})
+	}
+	h := g.w.Header()
+	switch {
+	case !g.started:
+		g.head(meta)
+		for _, kv := range st {
+			h.Set(kv[0], kv[1])
+		}
+		g.w.WriteHeader(http.StatusOK)
+	case g.web:
+		var b strings.Builder
+		for _, kv := range st {
+			b.WriteString(strings.ToLower(kv[0]) + ":" + kv[1] + "\r\n")
+		}
+		g.frame(0x80, []byte(b.String()))
+	default:
+		for _, kv := range st {
+			h.Set(http.TrailerPrefix+kv[0], kv[1])
+		}
+	}
 }
 
 func httpToGRPC(status int) int {
@@ -250,16 +370,49 @@ func httpToGRPC(status int) int {
 	return grpcUnknown
 }
 
-func problemMessage(body []byte, status int) string {
+// problemOf reads the problem+json body of an error response.
+func problemOf(body []byte, status int) *ErrorModel {
 	var em ErrorModel
 	if json.Unmarshal(body, &em) != nil {
-		return http.StatusText(status)
+		em = ErrorModel{}
 	}
-	msg := cmp.Or(em.Detail, em.Title, http.StatusText(status))
+	em.Status = status
+	return &em
+}
+
+// summary is the problem as one line: the detail, then each validation problem.
+func (em *ErrorModel) summary() string {
+	msg := cmp.Or(em.Detail, em.Title, http.StatusText(em.Status))
 	for _, e := range em.Errors {
 		msg += "; " + e.Location + ": " + e.Message
 	}
 	return msg
+}
+
+// grpcStatus is the gRPC status of a failed call. Validation problems are also sent as the details of a
+// google.rpc.Status (grpc-status-details-bin), in a google.rpc.BadRequest, which clients can read as typed fields.
+func grpcStatus(ctx context.Context, em *ErrorModel) (code int, msg string, details []byte) {
+	code, msg = httpToGRPC(em.Status), em.summary()
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		code = grpcDeadlineExceeded
+	case errors.Is(ctx.Err(), context.Canceled):
+		code = grpcCancelled
+	}
+	if len(em.Errors) == 0 {
+		return code, msg, nil
+	}
+	var violations []byte
+	for _, e := range em.Errors {
+		violations = appendLen(violations, 1, appendLen(appendLen(nil, 1, []byte(e.Location)), 2, []byte(e.Message)))
+	}
+	detail := appendLen(appendLen(nil, 1, []byte("type.googleapis.com/google.rpc.BadRequest")), 2, violations)
+	return code, msg, appendLen(appendLen(appendVarintField(nil, 1, uint64(code)), 2, []byte(msg)), 3, detail)
+}
+
+func grpcFailed(ctx context.Context, out *grpcWriter, rec *grpcRecorder) {
+	code, msg, details := grpcStatus(ctx, problemOf(rec.body.Bytes(), cmp.Or(rec.status, http.StatusOK)))
+	out.finish(rec.header, code, msg, details)
 }
 
 func parseGRPCTimeout(v string) (time.Duration, bool) {
@@ -277,48 +430,95 @@ func parseGRPCTimeout(v string) (time.Duration, bool) {
 	return time.Duration(n) * unit, true
 }
 
-func readGRPCMessage(body io.Reader, limit int64, encoding string) ([]byte, int, error) {
+// grpcReader reads the request messages of a call.
+type grpcReader struct {
+	body     io.Reader
+	limit    int64
+	encoding string
+	src      io.Closer // the request body: closing it unblocks a read that waits for the client
+}
+
+// next reads one message. It returns io.EOF once the client has sent all of them.
+func (g *grpcReader) next() ([]byte, int, error) {
 	var prefix [5]byte
-	if _, err := io.ReadFull(body, prefix[:]); err != nil {
+	if _, err := io.ReadFull(g.body, prefix[:]); err != nil {
 		if err == io.EOF {
-			return nil, 0, nil
+			return nil, 0, io.EOF
 		}
 		return nil, grpcInvalidArgument, errors.New("truncated message")
 	}
 	n := binary.BigEndian.Uint32(prefix[1:])
-	if int64(n) > limit {
-		return nil, grpcExhausted, fmt.Errorf("message is larger than the %d byte limit", limit)
+	if int64(n) > g.limit {
+		return nil, grpcExhausted, fmt.Errorf("message is larger than the %d byte limit", g.limit)
 	}
 	payload := make([]byte, n)
-	if _, err := io.ReadFull(body, payload); err != nil {
+	if _, err := io.ReadFull(g.body, payload); err != nil {
 		return nil, grpcInvalidArgument, errors.New("truncated message")
-	}
-	var extra [1]byte
-	if m, _ := io.ReadFull(body, extra[:]); m > 0 {
-		return nil, grpcInvalidArgument, errors.New("a unary call takes exactly one message")
 	}
 	switch prefix[0] {
 	case 0:
 	case 1:
-		if encoding != "gzip" {
+		if g.encoding != "gzip" {
 			return nil, grpcInternal, errors.New("compressed message without a supported grpc-encoding")
 		}
 		zr, err := gzip.NewReader(bytes.NewReader(payload))
 		if err != nil {
 			return nil, grpcInvalidArgument, errors.New("invalid gzip message")
 		}
-		out, err := io.ReadAll(io.LimitReader(zr, limit+1))
+		out, err := io.ReadAll(io.LimitReader(zr, g.limit+1))
 		if err != nil {
 			return nil, grpcInvalidArgument, errors.New("invalid gzip message")
 		}
-		if int64(len(out)) > limit {
-			return nil, grpcExhausted, fmt.Errorf("message is larger than the %d byte limit", limit)
+		if int64(len(out)) > g.limit {
+			return nil, grpcExhausted, fmt.Errorf("message is larger than the %d byte limit", g.limit)
 		}
 		payload = out
 	default:
 		return nil, grpcInternal, errors.New("invalid message flag")
 	}
 	return payload, 0, nil
+}
+
+// single reads the only message of a unary or server-streaming call; none at all is an empty message.
+func (g *grpcReader) single() ([]byte, int, error) {
+	payload, code, err := g.next()
+	switch {
+	case err == io.EOF:
+		return nil, 0, nil
+	case err != nil:
+		return nil, code, err
+	}
+	if _, _, err := g.next(); err != io.EOF {
+		return nil, grpcInvalidArgument, errors.New("a unary call takes exactly one message")
+	}
+	return payload, 0, nil
+}
+
+// base64Reader decodes grpc-web-text: base64 that may be several padded chunks one after the other.
+type base64Reader struct {
+	r   io.Reader
+	buf []byte
+}
+
+func (b *base64Reader) Read(p []byte) (int, error) {
+	for len(b.buf) == 0 {
+		var q [4]byte
+		if _, err := io.ReadFull(b.r, q[:]); err != nil {
+			if err == io.ErrUnexpectedEOF {
+				err = errors.New("invalid base64")
+			}
+			return 0, err
+		}
+		var out [3]byte
+		n, err := base64.StdEncoding.Decode(out[:], q[:])
+		if err != nil {
+			return 0, err
+		}
+		b.buf = append(b.buf[:0], out[:n]...)
+	}
+	n := copy(p, b.buf)
+	b.buf = b.buf[n:]
+	return n, nil
 }
 
 type grpcRecorder struct {
@@ -346,6 +546,17 @@ var grpcSkipHeaders = map[string]bool{
 	"Content-Type": true, "Content-Length": true, "Te": true, "Accept": true, "Accept-Encoding": true,
 	"Grpc-Timeout": true, "Grpc-Encoding": true, "Grpc-Accept-Encoding": true, "Grpc-Message-Type": true,
 	"Transfer-Encoding": true, "Trailer": true, "Connection": true,
+}
+
+// grpcHeaders is the metadata of a call as request headers. Binary (-bin) metadata stays base64, as on the wire.
+func grpcHeaders(r *http.Request) http.Header {
+	hdr := http.Header{}
+	for k, vs := range r.Header {
+		if !grpcSkipHeaders[k] {
+			hdr[k] = slices.Clone(vs)
+		}
+	}
+	return hdr
 }
 
 func scalarString(v any) (string, bool) {
@@ -407,14 +618,14 @@ func (m *grpcMethod) newRequest(ctx context.Context, r *http.Request, doc map[st
 			escaped = append(escaped, url.PathEscape(s))
 		}
 	}
-	hdr := http.Header{}
-	for k, vs := range r.Header {
-		if !grpcSkipHeaders[k] && !strings.HasSuffix(strings.ToLower(k), "-bin") {
-			hdr[k] = slices.Clone(vs)
-		}
-	}
+	hdr := grpcHeaders(r)
 	hdr.Set("Accept", jsonMIME)
-	query := url.Values{}
+	query, form := url.Values{}, url.Values{}
+	type file struct {
+		name string
+		data []byte
+	}
+	var files []file
 	for i, p := range m.in.params {
 		v, ok := doc[m.reqNames[i]]
 		if !ok || v == nil || p.in == "path" {
@@ -425,24 +636,46 @@ func (m *grpcMethod) newRequest(ctx context.Context, r *http.Request, doc map[st
 			return nil, fmt.Errorf("%s %q: %w", p.in, p.name, err)
 		}
 		for _, s := range vs {
-			switch p.in {
-			case "query":
+			switch {
+			case p.file:
+				data, err := base64.StdEncoding.DecodeString(s)
+				if err != nil {
+					return nil, fmt.Errorf("form %q: invalid base64", p.name)
+				}
+				files = append(files, file{p.name, data})
+			case p.in == "form":
+				form.Add(p.name, s)
+			case p.in == "query":
 				query.Add(p.name, s)
-			case "header":
+			case p.in == "header":
 				hdr.Add(p.name, s)
-			case "cookie":
+			case p.in == "cookie":
 				hdr.Add("Cookie", (&http.Cookie{Name: p.name, Value: s}).String())
 			}
 		}
 	}
-	var body io.ReadCloser = http.NoBody
-	var length int64
-	var bodyDoc any
-	if m.in.body != nil {
-		bodyDoc = doc[m.reqNames[len(m.reqNames)-1]]
-	}
-	if v := bodyDoc; v != nil {
-		var b []byte
+	var b []byte
+	switch {
+	case m.in.multipart:
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		for k, vs := range form {
+			for _, v := range vs {
+				mw.WriteField(k, v)
+			}
+		}
+		for _, f := range files { // the file name is the form field's name: a message has no file names
+			fw, _ := mw.CreateFormFile(f.name, f.name)
+			fw.Write(f.data)
+		}
+		mw.Close()
+		b = buf.Bytes()
+		hdr.Set("Content-Type", mw.FormDataContentType())
+	case m.in.form:
+		b = []byte(form.Encode())
+		hdr.Set("Content-Type", "application/x-www-form-urlencoded")
+	case m.in.body != nil && doc[m.reqNames[len(m.reqNames)-1]] != nil:
+		v := doc[m.reqNames[len(m.reqNames)-1]]
 		if m.in.body.raw {
 			s, _ := v.(string)
 			raw, err := base64.StdEncoding.DecodeString(s)
@@ -460,12 +693,15 @@ func (m *grpcMethod) newRequest(ctx context.Context, r *http.Request, doc map[st
 			}
 			hdr.Set("Content-Type", jsonMIME)
 		}
-		body, length = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+	}
+	var body io.ReadCloser = http.NoBody
+	if b != nil {
+		body = io.NopCloser(bytes.NewReader(b))
 	}
 	u := &url.URL{Path: strings.Join(decoded, "/"), RawPath: strings.Join(escaped, "/"), RawQuery: query.Encode()}
 	req := &http.Request{
 		Method: m.op.Method, URL: u, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
-		Header: hdr, Body: body, ContentLength: length, Host: r.Host,
+		Header: hdr, Body: body, ContentLength: int64(len(b)), Host: r.Host,
 		RemoteAddr: r.RemoteAddr, TLS: r.TLS, RequestURI: u.RequestURI(),
 	}
 	return req.WithContext(ctx), nil
@@ -488,7 +724,7 @@ func (m *grpcMethod) responseDoc(rec *grpcRecorder) (map[string]any, error) {
 		return doc, nil
 	}
 	name := m.respNames[len(m.respNames)-1]
-	if m.out.body.raw {
+	if m.out.body.raw || m.out.body.stream {
 		doc[name] = base64.StdEncoding.EncodeToString(rec.body.Bytes())
 		return doc, nil
 	}
@@ -500,12 +736,39 @@ func (m *grpcMethod) responseDoc(rec *grpcRecorder) (map[string]any, error) {
 	return doc, nil
 }
 
+func (r *registry) decodeDoc(s *Schema, payload []byte, jsonCodec bool) (map[string]any, error) {
+	s = r.resolve(s)
+	if !jsonCodec {
+		return r.decodeMessage(s, payload, 0)
+	}
+	if len(payload) == 0 {
+		return map[string]any{}, nil
+	}
+	v, err := decodeJSON(payload)
+	if err != nil {
+		return nil, err
+	}
+	doc, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("expected a JSON object")
+	}
+	return r.fromProtoJSON(s, doc, 0).(map[string]any), nil
+}
+
+func (a *API) encodeDoc(s *Schema, doc any, jsonCodec bool) ([]byte, error) {
+	if jsonCodec {
+		return json.Marshal(doc)
+	}
+	return a.reg.protoEncode(s, doc)
+}
+
 func (a *API) serveGRPC(w http.ResponseWriter, r *http.Request) {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	var jsonCodec bool
 	switch mt {
-	case "application/grpc", "application/grpc+proto", "application/grpc-web", "application/grpc-web+proto":
-	case "application/grpc+json", "application/grpc-web+json":
+	case "application/grpc", "application/grpc+proto", "application/grpc-web", "application/grpc-web+proto",
+		"application/grpc-web-text", "application/grpc-web-text+proto":
+	case "application/grpc+json", "application/grpc-web+json", "application/grpc-web-text+json":
 		jsonCodec = true
 	default:
 		w.WriteHeader(http.StatusUnsupportedMediaType)
@@ -516,46 +779,22 @@ func (a *API) serveGRPC(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	out := newGRPCWriter(w, r, mt)
 	service, method, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	m := a.grpcMethods[method]
-	if service != a.GRPCService || m == nil {
-		grpcFail(w, mt, grpcUnimplemented, "unknown method "+r.URL.Path, nil)
-		return
-	}
-	if m.protoErr != nil && !jsonCodec {
-		grpcFail(w, mt, grpcUnimplemented, "protobuf is not available for this method, use application/grpc+json: "+m.protoErr.Error(), nil)
+	reflection := reflectionServices[service] && method == "ServerReflectionInfo" && !jsonCodec
+	if !reflection && (service != a.GRPCService || m == nil) {
+		out.finish(nil, grpcUnimplemented, "unknown method "+r.URL.Path, nil)
 		return
 	}
 	encoding := strings.ToLower(r.Header.Get("Grpc-Encoding"))
 	if encoding != "" && encoding != "identity" && encoding != "gzip" {
-		w.Header().Set("Grpc-Accept-Encoding", "identity,gzip")
-		grpcFail(w, mt, grpcUnimplemented, "unsupported grpc-encoding "+encoding, nil)
+		out.finish(nil, grpcUnimplemented, "unsupported grpc-encoding "+encoding, nil)
 		return
 	}
-	payload, code, err := readGRPCMessage(r.Body, cmp.Or(m.op.MaxBodyBytes, a.MaxBodyBytes), encoding)
-	if err != nil {
-		grpcFail(w, mt, code, err.Error(), nil)
-		return
-	}
-	doc := map[string]any{}
-	if len(payload) > 0 {
-		if jsonCodec {
-			var v any
-			if v, err = decodeJSON(payload); err == nil {
-				var ok bool
-				if doc, ok = v.(map[string]any); !ok {
-					err = errors.New("expected a JSON object")
-				} else {
-					doc = a.reg.fromProtoJSON(m.req, doc, 0).(map[string]any)
-				}
-			}
-		} else {
-			doc, err = a.reg.decodeMessage(m.req, payload, 0)
-		}
-		if err != nil {
-			grpcFail(w, mt, grpcInvalidArgument, "invalid request message: "+err.Error(), nil)
-			return
-		}
+	in := &grpcReader{body: r.Body, limit: a.MaxBodyBytes, encoding: encoding, src: r.Body}
+	if out.text {
+		in.body = &base64Reader{r: r.Body}
 	}
 	ctx := r.Context()
 	if d, ok := parseGRPCTimeout(r.Header.Get("Grpc-Timeout")); ok {
@@ -563,37 +802,176 @@ func (a *API) serveGRPC(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, d)
 		defer cancel()
 	}
+	if reflection {
+		a.serveNative(ctx, r, http.HandlerFunc(a.reflectionCall), out, in, jsonCodec, true)
+		return
+	}
+	in.limit = cmp.Or(m.op.MaxBodyBytes, a.MaxBodyBytes)
+	if m.native != nil {
+		a.serveNative(ctx, r, m.native, out, in, jsonCodec, m.clientStream)
+		return
+	}
+	payload, code, err := in.single()
+	if err != nil {
+		out.finish(nil, code, err.Error(), nil)
+		return
+	}
+	doc := map[string]any{}
+	if len(payload) > 0 {
+		if doc, err = a.reg.decodeDoc(m.req, payload, jsonCodec); err != nil {
+			out.finish(nil, grpcInvalidArgument, "invalid request message: "+err.Error(), nil)
+			return
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	req, err := m.newRequest(ctx, r, doc)
 	if err != nil {
-		grpcFail(w, mt, grpcInvalidArgument, "invalid request message: "+err.Error(), nil)
+		out.finish(nil, grpcInvalidArgument, "invalid request message: "+err.Error(), nil)
+		return
+	}
+	if m.serverStream {
+		a.serveStreamedRoute(ctx, cancel, out, m, req, jsonCodec)
 		return
 	}
 	rec := &grpcRecorder{header: http.Header{}}
 	a.handler.ServeHTTP(rec, req)
-	status := cmp.Or(rec.status, http.StatusOK)
-	if status < 200 || status > 299 {
-		code := httpToGRPC(status)
-		switch {
-		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			code = grpcDeadlineExceeded
-		case errors.Is(ctx.Err(), context.Canceled):
-			code = grpcCancelled
-		}
-		grpcFail(w, mt, code, problemMessage(rec.body.Bytes(), status), rec.header)
+	if status := cmp.Or(rec.status, http.StatusOK); status < 200 || status > 299 {
+		grpcFailed(ctx, out, rec)
 		return
 	}
 	resp, err := m.responseDoc(rec)
 	if err == nil {
-		if jsonCodec {
-			payload, err = json.Marshal(resp)
-		} else {
-			payload, err = a.reg.encodeMessage(nil, m.resp, resp, 0)
-		}
+		payload, err = a.encodeDoc(m.resp, resp, jsonCodec)
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "minato: gRPC response encoding failed", "method", m.name, "err", err)
-		grpcFail(w, mt, grpcInternal, "could not encode the response", rec.header)
+		out.finish(rec.header, grpcInternal, "could not encode the response", nil)
 		return
 	}
-	grpcOK(w, mt, payload, rec.header)
+	out.send(rec.header, payload)
+	out.finish(rec.header, 0, "", nil)
+}
+
+// serveStreamedRoute answers a route whose body is SSE or an io.Reader as a server stream: one message per
+// event or per write, sent as the route produces them.
+func (a *API) serveStreamedRoute(ctx context.Context, cancel context.CancelFunc, out *grpcWriter, m *grpcMethod, req *http.Request, jsonCodec bool) {
+	rec := &streamRecorder{grpcRecorder: grpcRecorder{header: http.Header{}}, limit: math.MaxInt64, cancel: cancel}
+	send := func(v any) error {
+		b, _ := json.Marshal(v)
+		doc, _ := decodeJSON(b)
+		payload, err := a.encodeDoc(m.stream, doc, jsonCodec)
+		if err != nil {
+			return err
+		}
+		return out.send(rec.header, payload)
+	}
+	if m.out.body.sse {
+		rec.onEvent = func(e mcpEvent) error { return send(e) }
+	} else {
+		rec.onChunk = func(p []byte) error { return send(map[string][]byte{"body": p}) }
+	}
+	a.handler.ServeHTTP(rec, req)
+	if status := cmp.Or(rec.status, http.StatusOK); status < 200 || status > 299 {
+		grpcFailed(ctx, out, &rec.grpcRecorder)
+		return
+	}
+	out.finish(rec.header, 0, "", nil)
+}
+
+type grpcCallKey struct{}
+
+// grpcCall is a GRPC*Stream call on its way through the middleware to its handler.
+type grpcCall struct {
+	out       *grpcWriter
+	in        *grpcReader
+	jsonCodec bool
+	reached   bool
+}
+
+// serveNative runs a call that h answers itself: a GRPC*Stream method or reflection. The API's middleware runs
+// first, as for every call; then h reads and writes the messages through the grpcCall in the context.
+func (a *API) serveNative(ctx context.Context, r *http.Request, h http.Handler, out *grpcWriter, in *grpcReader, jsonCodec, streaming bool) {
+	if streaming { // ReadTimeout bounds one request, not a stream the client keeps open
+		http.NewResponseController(out.w).SetReadDeadline(time.Time{})
+	}
+	c := &grpcCall{out: out, in: in, jsonCodec: jsonCodec}
+	req := r.Clone(context.WithValue(ctx, grpcCallKey{}, c))
+	req.Header, req.Body, req.ContentLength = grpcHeaders(r), http.NoBody, 0
+	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A call that the middleware cuts off (Timeout, a cancelled context) must not wait on the client's next message.
+		stop := context.AfterFunc(r.Context(), func() { in.src.Close() })
+		defer stop()
+		h.ServeHTTP(w, r)
+	})
+	rec := &grpcRecorder{header: http.Header{}}
+	a.wrap(answer).ServeHTTP(rec, req)
+	if !c.reached { // middleware or a security scheme answered instead
+		grpcFailed(ctx, out, rec)
+		return
+	}
+	out.finish(rec.header, grpcInternal, "", nil) // a no-op unless the handler panicked
+}
+
+// reflectionCall is the reflection service's handler, reached through the middleware like any call.
+func (a *API) reflectionCall(w http.ResponseWriter, r *http.Request) {
+	c, _ := r.Context().Value(grpcCallKey{}).(*grpcCall)
+	if c == nil {
+		return
+	}
+	c.reached = true
+	a.serveReflection(c.out, c.in, w.Header())
+}
+
+// serveReflection answers the gRPC server reflection protocol (grpcurl, grpcui, Postman) from api.proto.
+// meta holds the headers the middleware set, which go back as response metadata.
+func (a *API) serveReflection(out *grpcWriter, in *grpcReader, meta http.Header) {
+	desc, syms := a.fileDescriptor()
+	for {
+		req, code, err := in.next()
+		if err == io.EOF {
+			out.finish(meta, 0, "", nil)
+			return
+		}
+		if err != nil {
+			out.finish(meta, code, err.Error(), nil)
+			return
+		}
+		if out.send(meta, a.reflectionReply(req, desc, syms)) != nil {
+			return
+		}
+	}
+}
+
+// reflectionReply answers one grpc.reflection.v1.ServerReflectionRequest.
+func (a *API) reflectionReply(req, desc []byte, syms map[string]bool) []byte {
+	var host, arg string
+	var which int
+	for data := req; len(data) > 0; {
+		tag, n := binary.Uvarint(data)
+		if n <= 0 {
+			break
+		}
+		v, rest, err := readValue(data[n:], int(tag&7))
+		if err != nil {
+			break
+		}
+		data = rest
+		switch num := int(tag >> 3); {
+		case num == 1:
+			host = string(v.payload)
+		case num >= 3 && num <= 7:
+			which, arg = num, string(v.payload)
+		}
+	}
+	b := appendLen(appendLen(nil, 1, []byte(host)), 2, req)
+	switch {
+	case which == 3 && arg == "api.proto", which == 4 && syms[arg]:
+		return appendLen(b, 4, appendLen(nil, 1, desc))
+	case which == 6 && syms[arg]: // proto3 has no extensions
+		return appendLen(b, 5, appendLen(nil, 1, []byte(arg)))
+	case which == 7:
+		return appendLen(b, 6, appendLen(nil, 1, appendLen(nil, 1, []byte(a.GRPCService))))
+	}
+	return appendLen(b, 7, appendLen(appendVarintField(nil, 1, grpcNotFound), 2, []byte("not found: "+arg)))
 }

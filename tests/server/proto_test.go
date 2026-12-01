@@ -202,14 +202,32 @@ type pbNestedIO struct {
 	Body pbNested
 }
 
-func TestProtobufUnsupportedShapesFallBackToJSON(t *testing.T) {
+type pbNestedMaps struct {
+	ByName map[string][]string         `json:"byName"`
+	Rows   []map[string]int32          `json:"rows"`
+	Deep   map[string]map[string]int32 `json:"deep"`
+}
+
+func TestProtobufNestedListsAndMaps(t *testing.T) {
 	api := server.New("t", "1")
 	server.Post(api, "/grid", func(_ context.Context, in *pbNestedIO) (*pbNestedIO, error) { return in, nil })
-	if code, body, _ := pbCall(api, "/grid", `{"grid":[[1]]}`, "Content-Type", "application/json", "Accept", protoCT); code != 406 || !strings.Contains(body, "arrays of arrays") {
-		t.Fatalf("%d %s", code, body)
+	server.Post(api, "/maps", func(_ context.Context, in *struct{ Body pbNestedMaps }) (*struct{ Body pbNestedMaps }, error) {
+		return in, nil
+	})
+	const grid = "\x0a\x03\x0a\x01\x01\x0a\x00\x0a\x04\x0a\x02\x02\x03" // [[1], [], [2, 3]]: each inner list is a message { value = 1 }
+	if code, body, _ := pbCall(api, "/grid", `{"grid":[[1],[],[2,3]]}`, "Content-Type", "application/json", "Accept", protoCT); code != 200 || body != grid {
+		t.Fatalf("encode: %d %x", code, body)
 	}
-	if code, body, _ := pbCall(api, "/grid", "\x0a\x00", "Content-Type", protoCT); code != 415 {
-		t.Fatalf("%d %s", code, body)
+	if code, body, _ := pbCall(api, "/grid", grid, "Content-Type", protoCT, "Accept", "application/json"); code != 200 || body != `{"grid":[[1],[],[2,3]]}` {
+		t.Fatalf("decode: %d %s", code, body)
+	}
+	const maps = `{"byName":{"a":["x","y"],"b":[]},"rows":[{"k":1},{}],"deep":{"o":{"i":2}}}`
+	code, pb, _ := pbCall(api, "/maps", maps, "Content-Type", "application/json", "Accept", protoCT)
+	if code != 200 {
+		t.Fatalf("encode maps: %d %s", code, pb)
+	}
+	if code, body, _ := pbCall(api, "/maps", pb, "Content-Type", protoCT, "Accept", "application/json"); code != 200 || body != maps {
+		t.Fatalf("maps round trip: %d %s", code, body)
 	}
 	if code, body, _ := pbCall(api, "/grid", `{"grid":[[1]]}`, "Content-Type", "application/json"); code != 200 || body != `{"grid":[[1]]}` {
 		t.Fatalf("JSON keeps working: %d %s", code, body)

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 type Operation struct {
@@ -36,6 +37,7 @@ type Operation struct {
 	Errors        []int
 	Responses     []Response
 	Security      []map[string][]string
+	MCP           bool // also expose this operation as a tool on the API's MCP endpoint
 }
 
 type Response struct {
@@ -63,6 +65,11 @@ type API struct {
 	GRPCService string
 	DisableGRPC bool
 
+	MCPPath string // MCP endpoint for operations with Operation.MCP; "" disables it
+	// MCPSessionTTL > 0 gives MCP clients an Mcp-Session-Id on initialize and requires it afterwards; a session
+	// ends after this much idle time or on DELETE. 0 keeps the endpoint stateless.
+	MCPSessionTTL time.Duration
+
 	Formats     map[string]Encoder
 	Decoders    map[string]Decoder
 	Docs        http.Handler
@@ -74,6 +81,8 @@ type API struct {
 	draining    atomic.Bool
 	schemes     map[string]Scheme
 	grpcMethods map[string]*grpcMethod
+	mcpTools    map[string]*grpcMethod
+	mcpSess     mcpSessions
 }
 
 func (a *API) Draining() bool { return a.draining.Load() }
@@ -93,10 +102,12 @@ func New(title, version string) *API {
 		ReadTimeout:       time.Minute,
 		IdleTimeout:       2 * time.Minute,
 		GRPCService:       "minato.API",
+		MCPPath:           "/mcp",
 		Formats:           map[string]Encoder{jsonMIME: json.Marshal, protoMIME: protoNeedsSchema},
 		Decoders:          map[string]Decoder{jsonMIME: decodeJSON, protoMIME: protoNeedsSchemaDecoder},
 		schemes:           map[string]Scheme{},
 		grpcMethods:       map[string]*grpcMethod{},
+		mcpTools:          map[string]*grpcMethod{},
 		Docs: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, docsHTML)
@@ -132,6 +143,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.serveGRPC(w, r)
 		return
 	}
+	if a.MCPPath != "" && r.URL.Path == a.MCPPath && len(a.mcpTools) > 0 {
+		a.serveMCP(w, r)
+		return
+	}
 	a.handler.ServeHTTP(w, r)
 }
 
@@ -140,7 +155,10 @@ func (a *API) Use(mws ...Middleware) {
 	a.rebuild()
 }
 
-func (a *API) rebuild() { a.handler = recoverer(chain(a.mws, recoverer(a.mux))) }
+func (a *API) rebuild() { a.handler = a.wrap(a.mux) }
+
+// wrap puts h behind the API's middleware, as every route is.
+func (a *API) wrap(h http.Handler) http.Handler { return recoverer(chain(a.mws, recoverer(h))) }
 
 func chain(mws []Middleware, h http.Handler) http.Handler {
 	for _, m := range slices.Backward(mws) {
@@ -222,7 +240,10 @@ func Register[I, O any](r Router, op Operation, handler func(context.Context, *I
 		op.OperationID = defaultOperationID(op.Method, op.Path)
 	}
 	api.document(op, in, out)
-	api.addGRPC(op, in, out)
+	m := api.addGRPC(op, in, out)
+	if op.MCP {
+		api.mcpTools[op.OperationID] = m
+	}
 	pattern := op.Method + " " + op.Path
 	if route == "/" {
 		pattern += "{$}"
@@ -237,10 +258,6 @@ func Register[I, O any](r Router, op Operation, handler func(context.Context, *I
 				return
 			}
 			if mime == protoMIME {
-				if out.body.protoErr != nil {
-					writeError(r.Context(), w, NewError(http.StatusNotAcceptable, "protobuf is not available for this response: "+out.body.protoErr.Error()))
-					return
-				}
 				enc = api.protoEncoder(out.body.schema)
 			}
 		}
@@ -295,7 +312,6 @@ type param struct {
 type field struct {
 	index    []int
 	num      int
-	protoErr error
 	required bool
 	raw      bool
 	stream   bool
@@ -325,9 +341,6 @@ func (r *registry) input(t reflect.Type, path string) *input {
 		if f.Name == "Body" {
 			req := f.Type.Kind() != reflect.Pointer && f.Tag.Get("required") != "false"
 			in.body = &field{index: f.Index, num: protoNum(f), required: req, raw: f.Type == bytesType, schema: r.fieldSchema(f)}
-			if !in.body.raw {
-				in.body.protoErr = r.protoSupport(in.body.schema, "body")
-			}
 			in.bodyHook = implementsValidator(f.Type)
 			continue
 		}
@@ -409,6 +422,12 @@ func (in *input) bind(api *API, w http.ResponseWriter, r *http.Request, v reflec
 			}
 		}
 		loc := p.in + "." + p.name
+		// Binding goes through JSON, which would silently swap invalid UTF-8 for U+FFFD and make two
+		// different inputs the same value. Refuse them instead.
+		if slices.ContainsFunc(raw, func(s string) bool { return !utf8.ValidString(s) }) {
+			errs = append(errs, &ErrorDetail{Location: loc, Message: "must be valid UTF-8"})
+			continue
+		}
 		if len(raw) == 0 {
 			if !p.hasDef {
 				if p.required {
@@ -451,9 +470,6 @@ func (in *input) bind(api *API, w http.ResponseWriter, r *http.Request, v reflec
 		case in.body.raw:
 			fv.SetBytes(data)
 		default:
-			if isProtoMIME(mt) && in.body.protoErr != nil {
-				return NewError(http.StatusUnsupportedMediaType, "protobuf is not available for this request: "+in.body.protoErr.Error())
-			}
 			doc, err := api.decode(r.Header.Get("Content-Type"), data, in.body.schema)
 			if err != nil {
 				if errors.Is(err, errUnsupportedMedia) {
@@ -551,7 +567,6 @@ func (r *registry) output(t reflect.Type) *output {
 			out.body.num = protoNum(f)
 			if out.body.schema != nil {
 				out.body.schema = r.fieldSchema(f)
-				out.body.protoErr = r.protoSupport(out.body.schema, "body")
 			}
 		case f.Tag.Get("header") != "":
 			out.headers = append(out.headers, header{index: f.Index, name: f.Tag.Get("header"), num: protoNum(f), schema: r.fieldSchema(f)})

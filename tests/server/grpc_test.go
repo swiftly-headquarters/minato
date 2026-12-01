@@ -372,8 +372,8 @@ func TestGRPCStatusMapping(t *testing.T) {
 	if res := grpcRaw(t, srv, "/other.Service/GetItemsById", grpcJSON, frame([]byte(`{}`), 0)); res.status != "12" {
 		t.Errorf("another service name: %+v", res)
 	}
-	if res := grpcCall(t, srv, "GetClock", grpcJSON, []byte(`{}`)); res.status != "12" {
-		t.Errorf("streaming operations are not exposed: %+v", res)
+	if res := grpcCall(t, srv, "GetClock", grpcJSON, []byte(`{}`)); res.status != "0" || res.header.Get("Cache-Control") != "no-cache" {
+		t.Errorf("an SSE route without events is a stream that ends at once, with the route's headers as metadata: %+v", res)
 	}
 }
 
@@ -592,7 +592,7 @@ func TestGRPCMethodNamesAreUnique(t *testing.T) {
 	})
 }
 
-func TestGRPCUnsupportedProtobufShapesStillWorkAsJSON(t *testing.T) {
+func TestGRPCNestedListsOverProtobuf(t *testing.T) {
 	api := server.New("t", "1")
 	server.Post(api, "/grid", func(_ context.Context, in *pbNestedIO) (*pbNestedIO, error) { return in, nil })
 	srv := httptest.NewUnstartedServer(api)
@@ -602,23 +602,25 @@ func TestGRPCUnsupportedProtobufShapesStillWorkAsJSON(t *testing.T) {
 	if res := grpcCall(t, srv, "PostGrid", grpcJSON, []byte(`{"body":{"grid":[[1,2]]}}`)); res.status != "0" || !strings.Contains(string(res.payload), `[[1,2]]`) {
 		t.Fatalf("%+v %s", res, res.payload)
 	}
-	if res := grpcCall(t, srv, "PostGrid", grpcProto, nil); res.status != "12" || !strings.Contains(res.message, "grpc+json") {
-		t.Fatalf("%+v", res)
+	// body = 1 { grid = 1 [ { value = 1 [1, 2] packed } ] }: each inner list is a message with one field
+	msg := []byte("\x0a\x06\x0a\x04\x0a\x02\x01\x02")
+	if res := grpcCall(t, srv, "PostGrid", grpcProto, msg); res.status != "0" || string(res.payload) != string(msg) {
+		t.Fatalf("%+v %x", res, res.payload)
 	}
-	if strings.Contains(api.ProtoFile(), "rpc PostGrid") || !strings.Contains(api.ProtoFile(), "only available as application/grpc+json") {
-		t.Fatalf("the proto file must not declare a method that protobuf cannot carry:\n%s", api.ProtoFile())
+	for _, want := range []string{"rpc PostGrid(", "repeated pbNestedGridItem grid = 1;", "message pbNestedGridItem {\n  repeated int32 value = 1;"} {
+		if !strings.Contains(api.ProtoFile(), want) {
+			t.Fatalf("missing %q:\n%s", want, api.ProtoFile())
+		}
 	}
 }
 
-func TestProtoFileSkipsStreamsAndKeepsRoutes(t *testing.T) {
+func TestProtoFileDeclaresStreamsAndKeepsRoutes(t *testing.T) {
 	file := newGRPCEnv().api.ProtoFile()
-	for _, want := range []string{"rpc GetItemsById(", "rpc PostItems(", "rpc GetSecret(", "rpc GetSlow(", "string X_Rev = 1 [json_name = \"X_Rev\"];", "message gItem {", "repeated string tags = 3;"} {
+	for _, want := range []string{"rpc GetItemsById(", "rpc PostItems(", "rpc GetSecret(", "rpc GetSlow(", "string X_Rev = 1 [json_name = \"X_Rev\"];", "message gItem {", "repeated string tags = 3;",
+		"rpc GetClock(GetClockRequest) returns (stream GetClockResponse);", "string data = 3;"} {
 		if !strings.Contains(file, want) {
 			t.Errorf("missing %q in:\n%s", want, file)
 		}
-	}
-	if strings.Contains(file, "GetClock") {
-		t.Errorf("an SSE route cannot be a unary rpc:\n%s", file)
 	}
 }
 
