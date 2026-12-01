@@ -11,9 +11,6 @@ import (
 
 var fzProtoIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// FuzzRegistration registers operations with fuzzed IDs and text. Registration must not panic, a second operation
-// with the same OperationID must panic with the framework's own message, and the generated documents must be
-// valid: JSON for the spec, and proto identifiers for every rpc.
 func FuzzRegistration(f *testing.F) {
 	f.Add("getUser", "Get a user", "Long text.")
 	f.Add("", "", "")

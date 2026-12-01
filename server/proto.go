@@ -331,8 +331,6 @@ func (r *registry) encodeField(b []byte, num int, ps *Schema, v any, depth int) 
 	}
 }
 
-// encodeItem writes a list item or map value. A list or map there has no protobuf form, so it travels
-// inside a message whose only field is value = 1.
 func (r *registry) encodeItem(b []byte, num int, s *Schema, v any, depth int) ([]byte, error) {
 	if k := r.kindOf(s); k != kArray && k != kMap {
 		return r.encodeField(b, num, s, v, depth)
@@ -707,7 +705,7 @@ func (r *registry) decodeSingle(k kind, s *Schema, v wireValue, depth int) (any,
 		return x, nil
 	case kMessage:
 		return r.decodeMessage(r.resolve(s), v.payload, depth+1)
-	case kArray, kMap: // a nested list or map, wrapped by encodeItem
+	case kArray, kMap:
 		w, _ := r.wrapper(s)
 		m, err := r.decodeMessage(w, v.payload, depth+1)
 		if err != nil {

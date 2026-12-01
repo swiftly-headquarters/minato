@@ -18,7 +18,6 @@ const (
 	fzWebText  = "application/grpc-web-text+json"
 )
 
-// fzWebStatus reads the grpc-status of a gRPC-web trailer frame.
 func fzWebStatus(trailer []byte) string {
 	_, rest, ok := strings.Cut(string(trailer), "grpc-status:")
 	if !ok {
@@ -28,8 +27,6 @@ func fzWebStatus(trailer []byte) string {
 	return code
 }
 
-// FuzzGRPCFraming sends arbitrary bytes as the request body of a unary call, in each codec and with or without
-// a gzip flag. Every answer must end with a status, and a success must hold exactly one message.
 func FuzzGRPCFraming(f *testing.F) {
 	msg := func(flag byte, s string) []byte { return frame([]byte(s), flag) }
 	f.Add(msg(0, "\x0a\x03Ada"), uint8(0), false)
@@ -95,7 +92,6 @@ func FuzzGRPCFraming(f *testing.F) {
 	})
 }
 
-// FuzzGRPCHeaders fuzzes the Grpc-Timeout, Grpc-Encoding and metadata headers of a call.
 func FuzzGRPCHeaders(f *testing.F) {
 	for _, s := range []string{"", "1S", "0S", "99999999H", "5m", "x", "1n", "00000000001S", "-1S", "1x"} {
 		f.Add(s, "", "")
@@ -121,8 +117,6 @@ func FuzzGRPCHeaders(f *testing.F) {
 	})
 }
 
-// FuzzGRPCPathValues sends arbitrary strings as a path parameter over gRPC. A success must reach the handler
-// with exactly that string, and a dot segment must never reach a handler through path cleaning.
 func FuzzGRPCPathValues(f *testing.F) {
 	for _, w := range []string{"ada", "a/b c", "100%", "x?y#z", "é", "..%2F", ".", "..", "", "%", "a\x00b"} {
 		f.Add(w)
@@ -130,7 +124,7 @@ func FuzzGRPCPathValues(f *testing.F) {
 	api := newGRPCEnv().api
 	f.Fuzz(func(t *testing.T, word string) {
 		if !utf8.ValidString(word) {
-			return // JSON cannot carry invalid UTF-8; the codec is not what is under test here
+			return
 		}
 		msg, _ := json.Marshal(map[string]string{"word": word})
 		rec := fzDo(api, "POST", "/minato.API/GetEchoByWord", frame(msg, 0), "Content-Type", grpcJSON)
@@ -163,8 +157,6 @@ func FuzzGRPCPathValues(f *testing.F) {
 	})
 }
 
-// FuzzGRPCReflection sends arbitrary bytes to the reflection service. Every request frame gets one reply, and
-// each reply is a valid protobuf message.
 func FuzzGRPCReflection(f *testing.F) {
 	f.Add(frame([]byte("\x3a\x00"), 0))
 	f.Add(frame([]byte("\x22\x0eminato.API.Sum"), 0))
@@ -198,7 +190,6 @@ func FuzzGRPCReflection(f *testing.F) {
 	})
 }
 
-// fzStreamAPI has one method of each stream kind. Counts are capped so a fuzzed number cannot run long.
 func fzStreamAPI() *server.API {
 	api := server.New("t", "1")
 	server.GRPCClientStream(api, server.Operation{OperationID: "Sum"}, func(ctx context.Context, recv func() (*sNum, error)) (*sNum, error) {
@@ -239,7 +230,6 @@ func fzStreamAPI() *server.API {
 	return api
 }
 
-// FuzzGRPCStreams sends arbitrary message frames to client, server and bidirectional stream methods.
 func FuzzGRPCStreams(f *testing.F) {
 	num := func(s string) []byte { return frame([]byte(s), 0) }
 	f.Add(uint8(0), append(num(`{"n":1}`), num(`{"n":2}`)...))

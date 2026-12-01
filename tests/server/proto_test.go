@@ -214,7 +214,7 @@ func TestProtobufNestedListsAndMaps(t *testing.T) {
 	server.Post(api, "/maps", func(_ context.Context, in *struct{ Body pbNestedMaps }) (*struct{ Body pbNestedMaps }, error) {
 		return in, nil
 	})
-	const grid = "\x0a\x03\x0a\x01\x01\x0a\x00\x0a\x04\x0a\x02\x02\x03" // [[1], [], [2, 3]]: each inner list is a message { value = 1 }
+	const grid = "\x0a\x03\x0a\x01\x01\x0a\x00\x0a\x04\x0a\x02\x02\x03"
 	if code, body, _ := pbCall(api, "/grid", `{"grid":[[1],[],[2,3]]}`, "Content-Type", "application/json", "Accept", protoCT); code != 200 || body != grid {
 		t.Fatalf("encode: %d %x", code, body)
 	}

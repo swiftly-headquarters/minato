@@ -21,9 +21,6 @@ import (
 	"time"
 )
 
-// MCP (Model Context Protocol) endpoint: operations registered with Operation.MCP become tools.
-// Calls run through the normal HTTP pipeline, so middleware, security and validation apply as for REST.
-
 var mcpVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
 
 const (
@@ -45,7 +42,6 @@ type mcpError struct {
 	Message string `json:"message"`
 }
 
-// mcpEvent is one server-sent event of an SSE route, as a tool returns it.
 type mcpEvent struct {
 	ID    string `json:"id,omitempty"`
 	Event string `json:"event,omitempty"`
@@ -54,7 +50,6 @@ type mcpEvent struct {
 
 var eventsSchema = &Schema{Type: "array", Items: sseEventSchema}
 
-// toolSchema returns s as a self-contained JSON Schema, with referenced components under $defs.
 func (a *API) toolSchema(s *Schema) json.RawMessage {
 	b, _ := json.Marshal(s)
 	defs := map[string]json.RawMessage{}
@@ -111,7 +106,6 @@ func (a *API) mcpTool(m *grpcMethod) map[string]any {
 	return t
 }
 
-// mcpSessions holds the live sessions of the endpoint: id -> last use.
 type mcpSessions struct {
 	mu   sync.Mutex
 	seen map[string]time.Time
@@ -122,7 +116,7 @@ func (s *mcpSessions) create(ttl time.Duration) (string, bool) {
 	defer s.mu.Unlock()
 	now := time.Now()
 	if len(s.seen) >= mcpMaxSessions {
-		// shortcut: expired sessions are only swept when the table is full (O(n) scan), a janitor goroutine would need a Close.
+
 		for id, t := range s.seen {
 			if now.Sub(t) > ttl {
 				delete(s.seen, id)
@@ -142,7 +136,6 @@ func (s *mcpSessions) create(ttl time.Duration) (string, bool) {
 	return id, true
 }
 
-// touch reports whether id is a live session and, if so, keeps it alive.
 func (s *mcpSessions) touch(id string, ttl time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -163,7 +156,6 @@ func (s *mcpSessions) drop(id string) {
 	delete(s.seen, id)
 }
 
-// mcpLive checks the session header of a request and writes the error if it is not a live session.
 func (a *API) mcpLive(w http.ResponseWriter, r *http.Request) bool {
 	id := r.Header.Get(mcpSessionHeader)
 	switch {
@@ -177,7 +169,6 @@ func (a *API) mcpLive(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// mcpWriter answers one HTTP request with JSON, or as an event stream once progress has to be sent first.
 type mcpWriter struct {
 	w   http.ResponseWriter
 	sse bool
@@ -212,7 +203,7 @@ func rpcError(id json.RawMessage, code int, msg string) map[string]any {
 }
 
 func (a *API) serveMCP(w http.ResponseWriter, r *http.Request) {
-	// The MCP spec requires Origin checks to stop DNS-rebinding attacks from browsers.
+
 	if o := r.Header.Get("Origin"); o != "" {
 		if u, err := url.Parse(o); err != nil || u.Host != r.Host {
 			WriteError(w, NewError(http.StatusForbidden, "cross-origin MCP requests are not allowed"))
@@ -269,7 +260,7 @@ func (a *API) serveMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case len(replies) == 0:
-		w.WriteHeader(http.StatusAccepted) // only notifications: nothing to answer
+		w.WriteHeader(http.StatusAccepted)
 	case batch:
 		mw.send(replies)
 	default:
@@ -277,7 +268,6 @@ func (a *API) serveMCP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// mcpHandle answers one JSON-RPC message, or returns nil for a notification.
 func (a *API) mcpHandle(mw *mcpWriter, r *http.Request, req mcpRequest, batch bool) map[string]any {
 	if req.ID == nil {
 		return nil
@@ -346,10 +336,6 @@ func (a *API) mcpHandle(mw *mcpWriter, r *http.Request, req mcpRequest, batch bo
 	return rpcError(req.ID, -32601, "method not found: "+req.Method)
 }
 
-// streamRecorder records the response of a route called by MCP or gRPC. A stream or SSE route can write for
-// ever, so once it has written more than limit bytes the call is cancelled and its next write fails.
-// With onEvent (SSE) or onChunk (io.Reader), a 2xx body is handed over as it is written instead of kept;
-// an error from them cancels the call too.
 type streamRecorder struct {
 	grpcRecorder
 	limit, size int64

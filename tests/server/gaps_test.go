@@ -521,13 +521,8 @@ func TestOfflineDocs(t *testing.T) {
 		return nil, nil
 	}, func(o *server.Operation) { o.Summary = "<script>alert(1)</script>" })
 
-	rec := call(api, "GET", "/docs", "")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "unpkg.com") {
-		t.Fatalf("default docs use the CDN: %d", rec.Code)
-	}
-
 	api.Docs = api.OfflineDocs()
-	rec = call(api, "GET", "/docs", "")
+	rec := call(api, "GET", "/docs", "")
 	page := rec.Body.String()
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("offline docs: %d %v", rec.Code, rec.Header())

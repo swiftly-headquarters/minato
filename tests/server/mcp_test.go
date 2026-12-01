@@ -254,7 +254,6 @@ func TestMCPProgress(t *testing.T) {
 		t.Fatalf("final message: %v %s", err, msgs[3])
 	}
 
-	// Without the token or without Accept: text/event-stream the answer is plain JSON.
 	for name, c := range map[string]struct{ body, accept string }{
 		"no token":  {strings.Replace(call, `,"_meta":{"progressToken":"tok"}`, "", 1), "text/event-stream"},
 		"no accept": {call, "application/json"},

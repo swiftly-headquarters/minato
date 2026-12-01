@@ -13,8 +13,8 @@ import (
 
 type protoField struct {
 	ident, json string
-	label       string // "", "optional" or "repeated"
-	typ         string // a scalar type or a message name; the value type of a map
+	label       string
+	typ         string
 	isMap       bool
 	num         int
 	note        string
@@ -69,7 +69,6 @@ func (g *protoGen) scalar(k kind) string {
 	return "double"
 }
 
-// typeOf is the type of a field; for lists the item type and for maps the value type.
 func (g *protoGen) typeOf(ps *Schema, hint string) string {
 	switch k := g.r.kindOf(ps); k {
 	case kArray:
@@ -95,8 +94,6 @@ func (g *protoGen) typeOf(ps *Schema, hint string) string {
 	}
 }
 
-// itemType is the type of a list item or map value: a nested list or map becomes a message { value = 1 },
-// as encodeItem writes it.
 func (g *protoGen) itemType(s *Schema, hint string) string {
 	if k := g.r.kindOf(s); k == kArray || k == kMap {
 		w, _ := g.r.wrapper(s)
@@ -165,7 +162,6 @@ func (g *protoGen) message(name string, s *Schema) {
 	g.msgs[slot].fields = fields
 }
 
-// protoSpec describes the service and its messages, for ProtoFile and for reflection.
 func (a *API) protoSpec() (pkg, svc string, rpcs []protoRPC, msgs []protoMsg) {
 	g := &protoGen{r: a.reg, taken: map[string]bool{}, refs: map[string]string{}}
 	svc = a.GRPCService
@@ -223,7 +219,6 @@ func (a *API) ProtoFile() string {
 	return b.String()
 }
 
-// Field types of google.protobuf.FieldDescriptorProto.
 var descTypes = map[string]uint64{"double": 1, "float": 2, "int64": 3, "uint64": 4, "int32": 5, "bool": 8, "string": 9, "bytes": 12, "uint32": 13}
 
 const descTypeMessage = 11
@@ -232,8 +227,6 @@ func appendVarintField(b []byte, num int, v uint64) []byte {
 	return binary.AppendUvarint(binary.AppendUvarint(b, uint64(num)<<3), v)
 }
 
-// fileDescriptor is api.proto as a serialized google.protobuf.FileDescriptorProto, with the full names of
-// the service, its methods and its messages.
 func (a *API) fileDescriptor() ([]byte, map[string]bool) {
 	pkg, svc, rpcs, msgs := a.protoSpec()
 	full := func(name string) string {
@@ -273,14 +266,14 @@ func (a *API) fileDescriptor() ([]byte, map[string]bool) {
 				e = appendLen(e, 2, appendLen(key, 10, []byte("key")))
 				val := appendVarintField(appendVarintField(appendLen(nil, 1, []byte("value")), 3, 2), 4, 1)
 				e = appendLen(e, 2, appendLen(typed(val, f.typ, "."+full(f.typ)), 10, []byte("value")))
-				e = appendLen(e, 7, appendVarintField(nil, 7, 1)) // MessageOptions.map_entry
+				e = appendLen(e, 7, appendVarintField(nil, 7, 1))
 				d = appendLen(d, 3, e)
 				fd = typed(fd, "", "."+full(m.name)+"."+entry)
 			} else {
 				fd = typed(fd, f.typ, "."+full(f.typ))
 			}
 			fd = appendLen(fd, 10, []byte(f.json))
-			if f.label == "optional" { // proto3 optional: a synthetic oneof per field
+			if f.label == "optional" {
 				fd = appendVarintField(appendVarintField(fd, 9, nOneof), 17, 1)
 				oneofs = appendLen(oneofs, 8, appendLen(nil, 1, []byte("_"+f.ident)))
 				nOneof++

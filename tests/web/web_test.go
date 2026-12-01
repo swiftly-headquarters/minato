@@ -140,7 +140,7 @@ func TestMountedOnAPI(t *testing.T) {
 	if rec := get(api, "GET", "/openapi.json"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"openapi"`) {
 		t.Fatalf("spec must win over the catch-all: %d", rec.Code)
 	}
-	if rec := get(api, "GET", "/docs"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "elements-api") {
+	if rec := get(api, "GET", "/docs"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `id="minato-spec"`) {
 		t.Fatalf("docs must win over the catch-all: %d", rec.Code)
 	}
 	if rec := get(api, "GET", "/users/42", "Accept", "text/html"); rec.Code != 200 || rec.Body.String() != "<html>app</html>" {

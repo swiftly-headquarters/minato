@@ -1,14 +1,56 @@
 package server
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
+	"html"
 	"html/template"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
 )
+
+var (
+	//go:embed docsui/docs.js
+	docsJS string
+	//go:embed docsui/docs.css
+	docsCSS string
+)
+
+func init() {
+	docsJS = strings.ReplaceAll(docsJS, "</script", `<\/script`)
+	docsCSS = strings.ReplaceAll(docsCSS, "</style", `<\/style`)
+}
+
+func (a *API) docsPage(w http.ResponseWriter, r *http.Request) {
+
+	spec, err := json.Marshal(a.Spec)
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	protocols, err := json.Marshal(a.docsData())
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	io.WriteString(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>`)
+	io.WriteString(w, html.EscapeString(a.Spec.Info.Title))
+	io.WriteString(w, ` · API Reference</title><script>try{if((localStorage.getItem("minato-docs-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"))==="dark")document.documentElement.classList.add("dark")}catch(e){}</script><style>`)
+	io.WriteString(w, docsCSS)
+	io.WriteString(w, `</style></head><body><div id="root"></div><script type="application/json" id="minato-spec">`)
+	w.Write(spec)
+	io.WriteString(w, `</script><script type="application/json" id="minato-protocols">`)
+	w.Write(protocols)
+	io.WriteString(w, `</script><script>`)
+	io.WriteString(w, docsJS)
+	io.WriteString(w, `</script></body></html>`)
+}
 
 func (a *API) OfflineDocs() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

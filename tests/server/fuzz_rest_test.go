@@ -45,7 +45,6 @@ func fzNormalize(u fzUser) fzUser {
 	return u
 }
 
-// fzPatch uses Optional and Nullable, and a Validate hook that needs at least one field.
 type fzPatch struct {
 	Name server.Optional[string] `json:"name" minLength:"1" maxLength:"16"`
 	Note server.Nullable[string] `json:"note" maxLength:"8"`
@@ -76,8 +75,6 @@ func fzRESTAPI() *server.API {
 	return api
 }
 
-// FuzzRESTBody feeds arbitrary JSON to a route with nested types, enums, limits, nullable and optional
-// fields and a Validate hook. A 200 must be an answer the server accepts again, unchanged.
 func FuzzRESTBody(f *testing.F) {
 	for _, s := range []string{
 		`{"name":"Ada","role":"admin","age":36,"tags":["x"],"addr":{"city":"Paris","zip":75001},"limits":{"a":1},"score":1.5,"note":null}`,
@@ -158,7 +155,6 @@ func fzQueryAPI() *server.API {
 	return api
 }
 
-// FuzzRESTQuery fuzzes path segments, raw query strings and headers of parameters, and pagination cursors.
 func FuzzRESTQuery(f *testing.F) {
 	f.Add(uint8(0), "7", "verbose=true&limit=5&tag=a&tag=b", "r1")
 	f.Add(uint8(0), "0", "limit=0", "")
@@ -204,8 +200,7 @@ func fzItemCheck(t *testing.T, api http.Handler, seg, raw, rev string) {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		fzProblem(t, rec)
 	case http.StatusNotFound, http.StatusMovedPermanently, http.StatusTemporaryRedirect:
-		// The stdlib mux answers before any route runs: an empty segment, a dot segment it cleans, and a segment
-		// that is exactly "/" (escaped to %2F, it leaves a "//" path the mux will not route).
+
 		if seg != "" && seg != "." && seg != ".." && seg != "/" {
 			t.Fatalf("status %d for id %q", rec.Code, seg)
 		}
@@ -265,7 +260,6 @@ type fzFormBody struct {
 
 type fzFormOut struct{ Body fzFormBody }
 
-// FuzzRESTForm sends arbitrary bodies with arbitrary Content-Types to a form route, urlencoded and multipart.
 func FuzzRESTForm(f *testing.F) {
 	multi := "--B\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nAda\r\n" +
 		"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--B--\r\n"
@@ -304,10 +298,8 @@ func FuzzRESTForm(f *testing.F) {
 	})
 }
 
-// fzDocOut is a document that answers with the negotiated format.
 type fzDocOut struct{ Body fzUser }
 
-// FuzzRESTNegotiation fuzzes the Accept header (answers) and the request Content-Type (decoding).
 func FuzzRESTNegotiation(f *testing.F) {
 	f.Add(uint8(0), "application/json", "")
 	f.Add(uint8(0), "application/x-protobuf", "")
@@ -377,8 +369,6 @@ type fzErrIn struct {
 	Field  string `query:"field"`
 }
 
-// FuzzRESTErrors returns errors with fuzzed status, detail and field locations. The answer must be the
-// requested status and a problem that carries the detail and the location.
 func FuzzRESTErrors(f *testing.F) {
 	f.Add(400, "bad", "body.name")
 	f.Add(500, "", "")
@@ -443,7 +433,6 @@ type fzVersion struct {
 
 type fzVersionOut struct{ Body fzVersion }
 
-// fzETagListed reports whether If-None-Match lists tag (weak comparison, RFC 9110 13.1.2) or "*".
 func fzETagListed(header, tag string) bool {
 	strip := func(s string) string { return strings.TrimPrefix(s, "W/") }
 	for _, c := range strings.Split(header, ",") {
@@ -455,8 +444,6 @@ func fzETagListed(header, tag string) bool {
 	return false
 }
 
-// FuzzRESTConditional checks If-None-Match against the ETag of the current version: 304 exactly when the
-// header lists that tag, and never for the tag of an earlier version.
 func FuzzRESTConditional(f *testing.F) {
 	for _, s := range []string{"", "*", `W/"x"`, `"a", "b"`, `W/"a"  ,  "b"`, "bogus", ",,,", `"`} {
 		f.Add(s)
@@ -490,12 +477,10 @@ func FuzzRESTConditional(f *testing.F) {
 	})
 }
 
-// fzBearerGood is the independent rule for the scheme below: "Bearer", then the token "good".
 func fzBearerGood(auth string) bool {
 	return len(auth) >= 7 && strings.EqualFold(auth[:7], "Bearer ") && strings.TrimSpace(auth[7:]) == "good"
 }
 
-// FuzzRESTSecurity fuzzes the Authorization header against a bearer scheme.
 func FuzzRESTSecurity(f *testing.F) {
 	for _, s := range []string{"", "Bearer good", "bearer  good ", "Bearer", "Bearer bad", "Basic good", "Bearer\tgood", "Bearer good, Bearer bad"} {
 		f.Add(s)
@@ -549,8 +534,6 @@ type fzFileIn struct {
 	Path string `path:"path"`
 }
 
-// FuzzRESTRouteCapture checks the route label that metrics use: it names a route, or is empty only when
-// the mux itself answered (a redirect, a 404 or a 405).
 func FuzzRESTRouteCapture(f *testing.F) {
 	f.Add(uint8(0), "/items/7")
 	f.Add(uint8(0), "/items/")
@@ -593,8 +576,6 @@ type fzRawOut struct{ Body []byte }
 
 type fzReaderOut struct{ Body io.Reader }
 
-// FuzzRESTRaw sends arbitrary bytes, under any Content-Type, to a []byte route and an io.Reader route. The
-// bytes must come back as they went in, and the size limit must hold.
 func FuzzRESTRaw(f *testing.F) {
 	f.Add([]byte("hello"), "application/octet-stream")
 	f.Add([]byte("\x00\xff"), "text/plain; charset=bad")

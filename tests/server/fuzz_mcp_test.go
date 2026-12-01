@@ -30,7 +30,6 @@ func fzPetGet(_ context.Context, in *fzPetIn) (*fzPetOut, error) {
 	return &fzPetOut{Body: fzPet{Name: "rex"}}, nil
 }
 
-// fzMCPAPI exposes a read tool, a write tool with a body, and a route that is not a tool.
 func fzMCPAPI(session time.Duration) *server.API {
 	api := server.New("pets", "1.0.0")
 	api.MCPSessionTTL = session
@@ -45,7 +44,6 @@ func fzMCPAPI(session time.Duration) *server.API {
 	return api
 }
 
-// fzMCPReply checks one JSON-RPC 2.0 reply: a version, an id, and exactly one of result or error.
 func fzMCPReply(t *testing.T, raw json.RawMessage) {
 	t.Helper()
 	var m map[string]json.RawMessage
@@ -62,8 +60,6 @@ func fzMCPReply(t *testing.T, raw json.RawMessage) {
 	}
 }
 
-// FuzzMCPMessages sends arbitrary bodies and Origin headers to the MCP endpoint. Origins from another host must
-// be refused, and every answer must be JSON-RPC: a single reply, a batch of replies, or nothing (202).
 func FuzzMCPMessages(f *testing.F) {
 	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`), "")
 	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), "")
@@ -115,8 +111,6 @@ func FuzzMCPMessages(f *testing.F) {
 	})
 }
 
-// FuzzMCPToolCall calls the tools with arbitrary names and arguments. A result has content, and either an
-// error flag or structured content.
 func FuzzMCPToolCall(f *testing.F) {
 	f.Add("getPet", `{"id":7}`)
 	f.Add("getPet", `{"id":404}`)
@@ -152,7 +146,7 @@ func FuzzMCPToolCall(f *testing.F) {
 			t.Fatalf("reply: %v", err)
 		}
 		if m.Result == nil {
-			return // an error reply, already checked as JSON-RPC
+			return
 		}
 		if m.Result.Content == nil {
 			t.Fatalf("a tool result without content: %s", rec.Body)
@@ -163,8 +157,6 @@ func FuzzMCPToolCall(f *testing.F) {
 	})
 }
 
-// FuzzMCPSession checks the session header. Without it the answer is 400, with an unknown one 404, and only the
-// id that initialize returned is accepted.
 func FuzzMCPSession(f *testing.F) {
 	f.Add("")
 	f.Add("x")

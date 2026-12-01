@@ -20,8 +20,6 @@ type fzSSEOut struct{ Body server.SSE }
 
 type fzEvent struct{ id, typ, data string }
 
-// fzParseSSE reads a text/event-stream as a browser does (WHATWG HTML, "event stream interpretation"), for the
-// fields the server writes: id, event, data, comments and blank lines.
 func fzParseSSE(b string) []fzEvent {
 	var out []fzEvent
 	var lastID, typ string
@@ -52,8 +50,6 @@ func fzParseSSE(b string) []fzEvent {
 	return out
 }
 
-// FuzzSSEEvents sends one event with fuzzed id, event name and data. A browser must read back the same event,
-// with CR and CRLF in the data read as line breaks. An id or event name that breaks a line must not be sent.
 func FuzzSSEEvents(f *testing.F) {
 	f.Add("1", "tick", "hello")
 	f.Add("", "", "")
@@ -73,7 +69,7 @@ func FuzzSSEEvents(f *testing.F) {
 	normalize := strings.NewReplacer("\r\n", "\n", "\r", "\n")
 	f.Fuzz(func(t *testing.T, id, event, data string) {
 		if strings.ContainsRune(id, 0) {
-			return // browsers ignore an id with NUL, a client rule rather than a server one
+			return
 		}
 		q := url.Values{"id": {id}, "event": {event}, "data": {data}}
 		rec := fzDo(api, "GET", "/events?"+q.Encode(), nil)

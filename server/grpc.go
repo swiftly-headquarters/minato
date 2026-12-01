@@ -41,7 +41,6 @@ const (
 	grpcUnauthenticated  = 16
 )
 
-// Response messages smaller than this are not worth gzipping, even when the client accepts it.
 const grpcCompressMin = 1024
 
 type msgField struct {
@@ -62,8 +61,8 @@ type grpcMethod struct {
 	respNames []string
 
 	clientStream, serverStream bool
-	stream                     *Schema      // each message of a streamed route: an SSE event or a chunk of an io.Reader body
-	native                     http.Handler // a GRPC*Stream method, behind its group's middleware and security
+	stream                     *Schema
+	native                     http.Handler
 }
 
 func (m *grpcMethod) route() string {
@@ -161,13 +160,12 @@ func (a *API) addMethod(m *grpcMethod) {
 	a.grpcMethods[m.name] = m
 }
 
-// addGRPC maps a route to a gRPC method: unary, or server streaming when the body is an io.Reader or SSE.
 func (a *API) addGRPC(op Operation, in *input, out *output) *grpcMethod {
 	m := &grpcMethod{name: camel(op.OperationID), op: op, in: in, out: out}
 	var req, resp []msgField
 	for _, p := range in.params {
 		s := p.schema
-		if p.file { // an uploaded file travels as its content
+		if p.file {
 			s = &Schema{Type: "string", Format: "byte"}
 			if p.schema.Type == "array" {
 				s = &Schema{Type: "array", Items: s}
@@ -227,8 +225,6 @@ func grpcEscape(msg string) string {
 	return b.String()
 }
 
-// grpcWriter writes the response of a call (messages, then the status) in the framing of its content type.
-// send and finish may be called from several goroutines.
 type grpcWriter struct {
 	w             http.ResponseWriter
 	ct            string
@@ -245,7 +241,6 @@ func newGRPCWriter(w http.ResponseWriter, r *http.Request, ct string) *grpcWrite
 	return g
 }
 
-// head sets the response headers: the handler's headers become metadata, except the transport's own.
 func (g *grpcWriter) head(meta http.Header) {
 	h := g.w.Header()
 	for k, vs := range meta {
@@ -277,7 +272,6 @@ func (g *grpcWriter) frame(flag byte, payload []byte) error {
 	return nil
 }
 
-// send writes one message. meta becomes the response headers when it is the first.
 func (g *grpcWriter) send(meta http.Header, payload []byte) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -300,7 +294,6 @@ func (g *grpcWriter) send(meta http.Header, payload []byte) error {
 	return g.frame(flag, payload)
 }
 
-// finish ends the call with a status. Before any message it is a trailers-only response. Later calls do nothing.
 func (g *grpcWriter) finish(meta http.Header, code int, msg string, details []byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -370,7 +363,6 @@ func httpToGRPC(status int) int {
 	return grpcUnknown
 }
 
-// problemOf reads the problem+json body of an error response.
 func problemOf(body []byte, status int) *ErrorModel {
 	var em ErrorModel
 	if json.Unmarshal(body, &em) != nil {
@@ -380,7 +372,6 @@ func problemOf(body []byte, status int) *ErrorModel {
 	return &em
 }
 
-// summary is the problem as one line: the detail, then each validation problem.
 func (em *ErrorModel) summary() string {
 	msg := cmp.Or(em.Detail, em.Title, http.StatusText(em.Status))
 	for _, e := range em.Errors {
@@ -389,8 +380,6 @@ func (em *ErrorModel) summary() string {
 	return msg
 }
 
-// grpcStatus is the gRPC status of a failed call. Validation problems are also sent as the details of a
-// google.rpc.Status (grpc-status-details-bin), in a google.rpc.BadRequest, which clients can read as typed fields.
 func grpcStatus(ctx context.Context, em *ErrorModel) (code int, msg string, details []byte) {
 	code, msg = httpToGRPC(em.Status), em.summary()
 	switch {
@@ -430,15 +419,13 @@ func parseGRPCTimeout(v string) (time.Duration, bool) {
 	return time.Duration(n) * unit, true
 }
 
-// grpcReader reads the request messages of a call.
 type grpcReader struct {
 	body     io.Reader
 	limit    int64
 	encoding string
-	src      io.Closer // the request body: closing it unblocks a read that waits for the client
+	src      io.Closer
 }
 
-// next reads one message. It returns io.EOF once the client has sent all of them.
 func (g *grpcReader) next() ([]byte, int, error) {
 	var prefix [5]byte
 	if _, err := io.ReadFull(g.body, prefix[:]); err != nil {
@@ -479,7 +466,6 @@ func (g *grpcReader) next() ([]byte, int, error) {
 	return payload, 0, nil
 }
 
-// single reads the only message of a unary or server-streaming call; none at all is an empty message.
 func (g *grpcReader) single() ([]byte, int, error) {
 	payload, code, err := g.next()
 	switch {
@@ -494,7 +480,6 @@ func (g *grpcReader) single() ([]byte, int, error) {
 	return payload, 0, nil
 }
 
-// base64Reader decodes grpc-web-text: base64 that may be several padded chunks one after the other.
 type base64Reader struct {
 	r   io.Reader
 	buf []byte
@@ -548,7 +533,6 @@ var grpcSkipHeaders = map[string]bool{
 	"Transfer-Encoding": true, "Trailer": true, "Connection": true,
 }
 
-// grpcHeaders is the metadata of a call as request headers. Binary (-bin) metadata stays base64, as on the wire.
 func grpcHeaders(r *http.Request) http.Header {
 	hdr := http.Header{}
 	for k, vs := range r.Header {
@@ -664,7 +648,7 @@ func (m *grpcMethod) newRequest(ctx context.Context, r *http.Request, doc map[st
 				mw.WriteField(k, v)
 			}
 		}
-		for _, f := range files { // the file name is the form field's name: a message has no file names
+		for _, f := range files {
 			fw, _ := mw.CreateFormFile(f.name, f.name)
 			fw.Write(f.data)
 		}
@@ -853,8 +837,6 @@ func (a *API) serveGRPC(w http.ResponseWriter, r *http.Request) {
 	out.finish(rec.header, 0, "", nil)
 }
 
-// serveStreamedRoute answers a route whose body is SSE or an io.Reader as a server stream: one message per
-// event or per write, sent as the route produces them.
 func (a *API) serveStreamedRoute(ctx context.Context, cancel context.CancelFunc, out *grpcWriter, m *grpcMethod, req *http.Request, jsonCodec bool) {
 	rec := &streamRecorder{grpcRecorder: grpcRecorder{header: http.Header{}}, limit: math.MaxInt64, cancel: cancel}
 	send := func(v any) error {
@@ -881,7 +863,6 @@ func (a *API) serveStreamedRoute(ctx context.Context, cancel context.CancelFunc,
 
 type grpcCallKey struct{}
 
-// grpcCall is a GRPC*Stream call on its way through the middleware to its handler.
 type grpcCall struct {
 	out       *grpcWriter
 	in        *grpcReader
@@ -889,31 +870,31 @@ type grpcCall struct {
 	reached   bool
 }
 
-// serveNative runs a call that h answers itself: a GRPC*Stream method or reflection. The API's middleware runs
-// first, as for every call; then h reads and writes the messages through the grpcCall in the context.
 func (a *API) serveNative(ctx context.Context, r *http.Request, h http.Handler, out *grpcWriter, in *grpcReader, jsonCodec, streaming bool) {
-	if streaming { // ReadTimeout bounds one request, not a stream the client keeps open
-		http.NewResponseController(out.w).SetReadDeadline(time.Time{})
+	if streaming {
+		rc := http.NewResponseController(out.w)
+		rc.SetReadDeadline(time.Time{})
+
+		rc.EnableFullDuplex()
 	}
 	c := &grpcCall{out: out, in: in, jsonCodec: jsonCodec}
 	req := r.Clone(context.WithValue(ctx, grpcCallKey{}, c))
 	req.Header, req.Body, req.ContentLength = grpcHeaders(r), http.NoBody, 0
 	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A call that the middleware cuts off (Timeout, a cancelled context) must not wait on the client's next message.
+
 		stop := context.AfterFunc(r.Context(), func() { in.src.Close() })
 		defer stop()
 		h.ServeHTTP(w, r)
 	})
 	rec := &grpcRecorder{header: http.Header{}}
 	a.wrap(answer).ServeHTTP(rec, req)
-	if !c.reached { // middleware or a security scheme answered instead
+	if !c.reached {
 		grpcFailed(ctx, out, rec)
 		return
 	}
-	out.finish(rec.header, grpcInternal, "", nil) // a no-op unless the handler panicked
+	out.finish(rec.header, grpcInternal, "", nil)
 }
 
-// reflectionCall is the reflection service's handler, reached through the middleware like any call.
 func (a *API) reflectionCall(w http.ResponseWriter, r *http.Request) {
 	c, _ := r.Context().Value(grpcCallKey{}).(*grpcCall)
 	if c == nil {
@@ -923,8 +904,6 @@ func (a *API) reflectionCall(w http.ResponseWriter, r *http.Request) {
 	a.serveReflection(c.out, c.in, w.Header())
 }
 
-// serveReflection answers the gRPC server reflection protocol (grpcurl, grpcui, Postman) from api.proto.
-// meta holds the headers the middleware set, which go back as response metadata.
 func (a *API) serveReflection(out *grpcWriter, in *grpcReader, meta http.Header) {
 	desc, syms := a.fileDescriptor()
 	for {
@@ -943,7 +922,6 @@ func (a *API) serveReflection(out *grpcWriter, in *grpcReader, meta http.Header)
 	}
 }
 
-// reflectionReply answers one grpc.reflection.v1.ServerReflectionRequest.
 func (a *API) reflectionReply(req, desc []byte, syms map[string]bool) []byte {
 	var host, arg string
 	var which int
@@ -968,7 +946,7 @@ func (a *API) reflectionReply(req, desc []byte, syms map[string]bool) []byte {
 	switch {
 	case which == 3 && arg == "api.proto", which == 4 && syms[arg]:
 		return appendLen(b, 4, appendLen(nil, 1, desc))
-	case which == 6 && syms[arg]: // proto3 has no extensions
+	case which == 6 && syms[arg]:
 		return appendLen(b, 5, appendLen(nil, 1, []byte(arg)))
 	case which == 7:
 		return appendLen(b, 6, appendLen(nil, 1, appendLen(nil, 1, []byte(a.GRPCService))))

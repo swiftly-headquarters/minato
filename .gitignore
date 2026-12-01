@@ -6,3 +6,6 @@ out/
 /tests/fuzzmw/
 /tests/fuzzweb/
 /AUDIT_FINDINGS.md
+
+# docs UI dependencies (the built bundle in server/docsui is committed)
+/docs-ui/node_modules/

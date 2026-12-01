@@ -12,8 +12,6 @@ type fzMapsIO struct {
 	Body pbNestedMaps
 }
 
-// fzProtoRoundTrip checks the protobuf codec on one route: a message the server decodes and answers as JSON must
-// be encoded back to protobuf and decode to the same JSON, and no input may cause a 500.
 func fzProtoRoundTrip(t *testing.T, api http.Handler, path string, wire []byte) {
 	t.Helper()
 	rec := fzDo(api, http.MethodPost, path, wire, "Content-Type", protoCT, "Accept", "application/json")
@@ -36,8 +34,6 @@ func fzProtoRoundTrip(t *testing.T, api http.Handler, path string, wire []byte) 
 	}
 }
 
-// FuzzProtobufNestedContainers fuzzes the protobuf codec on lists of lists and maps of lists or maps, which are
-// wrapped in one-field messages on the wire.
 func FuzzProtobufNestedContainers(f *testing.F) {
 	f.Add([]byte("\x0a\x03\x0a\x01\x01\x0a\x00\x0a\x04\x0a\x02\x02\x03"), uint8(0))
 	f.Add([]byte("\x0a\x01\x0a"), uint8(0))

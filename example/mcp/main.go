@@ -1,10 +1,7 @@
-// Command mcp is a small notes API whose operations are also MCP tools.
-//
-//	go run ./example/mcp
-//	claude mcp add --transport http notes http://localhost:8080/mcp
 package main
 
 import (
+	"cmp"
 	"context"
 	"log"
 	"os"
@@ -30,7 +27,7 @@ type NoteOutput struct{ Body Note }
 
 func main() {
 	api := server.New("Notes", "1.0.0")
-	api.MCPSessionTTL = time.Hour // clients get an Mcp-Session-Id; 0 would keep the endpoint stateless
+	api.MCPSessionTTL = time.Hour
 
 	server.Get(api, "/notes", func(ctx context.Context, in *struct{}) (*struct{ Body []Note }, error) {
 		mu.Lock()
@@ -67,8 +64,6 @@ func main() {
 		o.OperationID, o.Summary, o.MCP, o.DefaultStatus = "addNote", "Add a note", true, 201
 	})
 
-	// An SSE route is a tool too: the events come back as a list, and a client that sends a progress token
-	// and accepts text/event-stream sees each one as a progress notification while the call runs.
 	server.Get(api, "/notes/events", func(ctx context.Context, in *struct{}) (*struct{ Body server.SSE }, error) {
 		return &struct{ Body server.SSE }{func(ctx context.Context, send func(server.SSEEvent) error) error {
 			mu.Lock()
@@ -85,7 +80,6 @@ func main() {
 		o.OperationID, o.Summary, o.MCP = "streamNotes", "Stream every note as an event", true
 	})
 
-	// No MCP: true here, so a model can't call it. REST clients still can.
 	server.Delete(api, "/notes", func(ctx context.Context, in *struct{}) (*struct{}, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -95,7 +89,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := api.Run(ctx, ":8080"); err != nil {
+	if err := api.Run(ctx, cmp.Or(os.Getenv("ADDR"), ":8080")); err != nil {
 		log.Fatal(err)
 	}
 }

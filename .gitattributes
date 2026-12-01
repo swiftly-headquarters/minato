@@ -1,2 +1,4 @@
 example/rest/openapi.json text eol=lf
 example/rest/openapi.yaml text eol=lf
+# The embedded docs bundle is compared byte for byte in CI.
+server/docsui/* -text

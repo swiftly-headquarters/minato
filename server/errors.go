@@ -40,7 +40,6 @@ func Error422(detail string, errs ...*ErrorDetail) error { return NewError(422, 
 
 func WriteError(w http.ResponseWriter, err error) { writeError(context.Background(), w, err) }
 
-// problem is the error a client sees for err.
 func problem(ctx context.Context, err error) *ErrorModel {
 	var em *ErrorModel
 	switch {

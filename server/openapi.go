@@ -160,18 +160,3 @@ func content(f *field, formats []string) map[string]*MediaType {
 	}
 	return m
 }
-
-const docsHTML = `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>API Reference</title>
-<script src="https://unpkg.com/@stoplight/elements/web-components.min.js"></script>
-<link rel="stylesheet" href="https://unpkg.com/@stoplight/elements/styles.min.css">
-</head>
-<body style="height:100vh;margin:0">
-<elements-api apiDescriptionUrl="openapi.json" router="hash" layout="sidebar"></elements-api>
-</body>
-</html>
-`

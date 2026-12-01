@@ -10,8 +10,6 @@ import (
 	"reflect"
 )
 
-// GRPCServerStream registers a gRPC method that takes one message and sends any number back.
-// Like every gRPC* stream it exists over gRPC only: it has no REST route and is not in the OpenAPI document.
 func GRPCServerStream[I, O any](r Router, op Operation, h func(ctx context.Context, in *I, send func(*O) error) error) {
 	registerStream(r, op, false, true, func(ctx context.Context, recv func() (*I, error), send func(*O) error) error {
 		in, err := recv()
@@ -21,8 +19,7 @@ func GRPCServerStream[I, O any](r Router, op Operation, h func(ctx context.Conte
 		if err != nil {
 			return err
 		}
-		// A server stream takes exactly one request message, as a unary call does: anything after it, even a
-		// truncated frame, is refused rather than ignored.
+
 		if _, err := recv(); !errors.Is(err, io.EOF) {
 			if err == nil {
 				err = NewError(http.StatusBadRequest, "a server-streaming call takes exactly one message")
@@ -33,7 +30,6 @@ func GRPCServerStream[I, O any](r Router, op Operation, h func(ctx context.Conte
 	})
 }
 
-// GRPCClientStream registers a gRPC method that reads messages until recv returns io.EOF, then answers once.
 func GRPCClientStream[I, O any](r Router, op Operation, h func(ctx context.Context, recv func() (*I, error)) (*O, error)) {
 	registerStream(r, op, true, false, func(ctx context.Context, recv func() (*I, error), send func(*O) error) error {
 		o, err := h(ctx, recv)
@@ -44,15 +40,10 @@ func GRPCClientStream[I, O any](r Router, op Operation, h func(ctx context.Conte
 	})
 }
 
-// GRPCBidiStream registers a gRPC method that reads and sends messages independently. recv returns io.EOF
-// when the client is done sending; the call ends when h returns.
 func GRPCBidiStream[I, O any](r Router, op Operation, h func(ctx context.Context, recv func() (*I, error), send func(*O) error) error) {
 	registerStream(r, op, true, true, h)
 }
 
-// registerStream adds a stream method. The method name is the CamelCase OperationID; Security, MaxBodyBytes
-// (per message) and Summary apply, and the group's middleware runs once around the whole call. Messages
-// are validated like a request body, and errors map to gRPC codes like those of unary calls.
 func registerStream[I, O any](r Router, op Operation, client, server bool, h func(context.Context, func() (*I, error), func(*O) error) error) {
 	g := r.scope()
 	api := g.api

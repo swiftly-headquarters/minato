@@ -10,12 +10,8 @@ import (
 	"testing"
 )
 
-// fzHost is the Host of every fuzzed request. The MCP Origin check compares against it.
 const fzHost = "example.com"
 
-// fzDo sends one request straight to h, without a socket. It returns nil when the HTTP client cannot send
-// the input at all (a target or a header value it refuses), so the fuzzer skips that input: a failure must
-// come from the server, not from building the request.
 func fzDo(h http.Handler, method, target string, body []byte, hdr ...string) *httptest.ResponseRecorder {
 	req, err := http.NewRequest(method, target, bytes.NewReader(body))
 	if err != nil {
@@ -33,7 +29,6 @@ func fzDo(h http.Handler, method, target string, body []byte, hdr ...string) *ht
 	return rec
 }
 
-// fzHeaderValue reports whether s can be sent as a header value: no control characters but tab.
 func fzHeaderValue(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; (c < 0x20 && c != '\t') || c == 0x7f {
@@ -43,8 +38,6 @@ func fzHeaderValue(s string) bool {
 	return true
 }
 
-// fzNoServerError fails on a 500, the framework's own answer to a panic or an unexpected error. The fuzz
-// handlers return errors only on purpose, so a 500 is a bug.
 func fzNoServerError(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	if rec.Code == http.StatusInternalServerError {
@@ -52,7 +45,6 @@ func fzNoServerError(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
-// fzProblem checks that a failed answer is an RFC 9457 problem whose status matches the HTTP status.
 func fzProblem(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
@@ -66,13 +58,11 @@ func fzProblem(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
-// fzFrame is one gRPC message frame: a flag byte, then a length-prefixed message.
 type fzFrame struct {
 	flag byte
 	msg  []byte
 }
 
-// fzFrames splits b into frames. ok is false when b is not a whole number of frames.
 func fzFrames(b []byte) ([]fzFrame, bool) {
 	var out []fzFrame
 	for len(b) > 0 {
@@ -89,7 +79,6 @@ func fzFrames(b []byte) ([]fzFrame, bool) {
 	return out, true
 }
 
-// fzStatus is the grpc-status of a call: a header when nothing was streamed yet, else a trailer.
 func fzStatus(rec *httptest.ResponseRecorder) string {
 	if s := rec.Header().Get("Grpc-Status"); s != "" {
 		return s
@@ -97,7 +86,6 @@ func fzStatus(rec *httptest.ResponseRecorder) string {
 	return rec.Header().Get(http.TrailerPrefix + "Grpc-Status")
 }
 
-// fzBase64Chunks decodes concatenated padded base64 chunks, as grpc-web-text writes them.
 func fzBase64Chunks(b []byte) ([]byte, bool) {
 	var out []byte
 	for len(b) > 0 {
@@ -129,8 +117,6 @@ func fzOr(s, def string) string {
 	return s
 }
 
-// fzMuxAnswer reports whether a status is one the ServeMux gives before any route runs: a redirect that cleans
-// the path, a 404 or a 405.
 func fzMuxAnswer(code int) bool {
 	switch code {
 	case http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusPermanentRedirect,

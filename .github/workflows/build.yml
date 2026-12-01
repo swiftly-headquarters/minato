@@ -40,6 +40,22 @@ jobs:
           go vet ./...
           go test -race ./...
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check the committed docs page bundle is current
+        run: |
+          cd docs-ui
+          npm ci --no-audit --no-fund
+          npm run build
+          if [ -n "$(git status --porcelain -- ../server/docsui)" ]; then
+            git --no-pager diff --stat -- ../server/docsui
+            echo "::error::server/docsui is out of date. Run 'cd docs-ui && npm ci && npm run build', then commit server/docsui."
+            exit 1
+          fi
+
       - name: Check the committed OpenAPI spec is current
         run: |
           go run ./example/rest openapi example/rest/openapi.json
@@ -57,11 +73,6 @@ jobs:
           cd "$RUNNER_TEMP/sdk"
           go mod init sdkcheck
           go vet ./...
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
 
       - name: Generate a TypeScript SDK, compile it in strict mode and call the example with it
         run: |

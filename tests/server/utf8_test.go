@@ -35,7 +35,6 @@ func TestInvalidUTF8IsRefusedNotRewritten(t *testing.T) {
 		"query":  {"/echo/a?q=%ff", nil, "query.q"},
 		"path":   {"/echo/%ff", nil, "path.p"},
 		"header": {"/echo/a", []string{"X-H", "\xff"}, "header.X-H"},
-		// No cookie case: net/http drops a cookie with invalid bytes while parsing, so none gets bound.
 	} {
 		rec := call(api, "GET", c.target, "", c.hdr...)
 		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), c.loc) || !strings.Contains(rec.Body.String(), "UTF-8") {

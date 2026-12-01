@@ -498,7 +498,7 @@ func TestGRPCOnlyForGRPCContentTypes(t *testing.T) {
 }
 
 func TestGRPCWebOverHTTP1(t *testing.T) {
-	srv := httptest.NewServer(newGRPCEnv().api) // browsers may use HTTP/1.1
+	srv := httptest.NewServer(newGRPCEnv().api)
 	t.Cleanup(srv.Close)
 	call := func(ct, method, msg string) (*http.Response, []byte) {
 		t.Helper()
@@ -602,7 +602,7 @@ func TestGRPCNestedListsOverProtobuf(t *testing.T) {
 	if res := grpcCall(t, srv, "PostGrid", grpcJSON, []byte(`{"body":{"grid":[[1,2]]}}`)); res.status != "0" || !strings.Contains(string(res.payload), `[[1,2]]`) {
 		t.Fatalf("%+v %s", res, res.payload)
 	}
-	// body = 1 { grid = 1 [ { value = 1 [1, 2] packed } ] }: each inner list is a message with one field
+
 	msg := []byte("\x0a\x06\x0a\x04\x0a\x02\x01\x02")
 	if res := grpcCall(t, srv, "PostGrid", grpcProto, msg); res.status != "0" || string(res.payload) != string(msg) {
 		t.Fatalf("%+v %x", res, res.payload)

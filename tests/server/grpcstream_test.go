@@ -27,8 +27,6 @@ type sText struct {
 
 func streamAPI(t *testing.T) *httptest.Server { return streamAPIWith(t, nil) }
 
-// streamAPIWith starts the server after configure has set up its http.Server: changing the config of a
-// running server is a data race.
 func streamAPIWith(t *testing.T, configure func(*http.Server)) *httptest.Server {
 	t.Helper()
 	api := server.New("t", "1")
@@ -159,7 +157,7 @@ func TestGRPCBinaryMetadata(t *testing.T) {
 
 func TestGRPCWebText(t *testing.T) {
 	srv := streamAPI(t)
-	// Two padded base64 chunks one after the other, as browsers may send them.
+
 	f := frame([]byte(`{"body":{"n":7}}`), 0)
 	body := base64.StdEncoding.EncodeToString(f[:4]) + base64.StdEncoding.EncodeToString(f[4:])
 	resp, b := post(t, srv, "Num", "application/grpc-web-text+json", strings.NewReader(body))
@@ -174,7 +172,6 @@ func TestGRPCWebText(t *testing.T) {
 	}
 }
 
-// chunkedBase64 decodes concatenated padded base64 chunks.
 type chunkedBase64 struct{ b []byte }
 
 func (c *chunkedBase64) Read(p []byte) (int, error) {
@@ -194,7 +191,7 @@ func TestGRPCStatusDetails(t *testing.T) {
 	if err != nil || resp.Header.Get("Grpc-Status") != "3" {
 		t.Fatalf("%v %v", err, resp.Header)
 	}
-	st := parseWire(t, raw) // google.rpc.Status
+	st := parseWire(t, raw)
 	if st[0].num != 1 || st[0].v != 3 || st[1].num != 2 || !strings.Contains(string(st[1].b), "body.n") || st[2].num != 3 {
 		t.Fatalf("status: %+v", st)
 	}
@@ -234,7 +231,7 @@ func TestGRPCClientStream(t *testing.T) {
 }
 
 func TestGRPCBidiStream(t *testing.T) {
-	// a stream may stay open longer than one request may take
+
 	srv := streamAPIWith(t, func(s *http.Server) { s.ReadTimeout = 100 * time.Millisecond })
 	pr, pw := io.Pipe()
 	req, _ := http.NewRequest("POST", srv.URL+"/minato.API/Upper", pr)
@@ -248,7 +245,7 @@ func TestGRPCBidiStream(t *testing.T) {
 		done <- resp
 	}()
 	pw.Write(frame([]byte(`{"text":"hi"}`), 0))
-	resp := <-done // headers arrive with the first reply, while the request body is still open
+	resp := <-done
 	var prefix [5]byte
 	io.ReadFull(resp.Body, prefix[:])
 	msg := make([]byte, binary.BigEndian.Uint32(prefix[1:]))
@@ -289,5 +286,20 @@ func TestGRPCReflectionListsTheService(t *testing.T) {
 		if !bytes.Contains(f[1].msg, []byte(want)) {
 			t.Errorf("the file descriptor lacks %q", want)
 		}
+	}
+}
+
+func TestGRPCBidiStreamOverHTTP1(t *testing.T) {
+	api := streamAPI(t).Config.Handler
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	body := append(frame([]byte(`{"text":"hi"}`), 0), frame([]byte(`{"text":"there"}`), 0)...)
+	resp, b := post(t, srv, "Upper", "application/grpc-web+json", bytes.NewReader(body))
+	if resp.ProtoMajor != 1 {
+		t.Fatalf("the test must run over HTTP/1.1, got %s", resp.Proto)
+	}
+	f := readFrames(t, b)
+	if len(f) != 3 || string(f[0].msg) != `{"text":"HI"}` || string(f[1].msg) != `{"text":"THERE"}` || f[2].flag != 0x80 || string(f[2].msg) != "grpc-status:0\r\n" {
+		t.Fatalf("both messages are answered and the call ends OK: %q", b)
 	}
 }

@@ -37,7 +37,7 @@ type Operation struct {
 	Errors        []int
 	Responses     []Response
 	Security      []map[string][]string
-	MCP           bool // also expose this operation as a tool on the API's MCP endpoint
+	MCP           bool
 }
 
 type Response struct {
@@ -65,9 +65,8 @@ type API struct {
 	GRPCService string
 	DisableGRPC bool
 
-	MCPPath string // MCP endpoint for operations with Operation.MCP; "" disables it
-	// MCPSessionTTL > 0 gives MCP clients an Mcp-Session-Id on initialize and requires it afterwards; a session
-	// ends after this much idle time or on DELETE. 0 keeps the endpoint stateless.
+	MCPPath string
+
 	MCPSessionTTL time.Duration
 
 	Formats     map[string]Encoder
@@ -108,13 +107,10 @@ func New(title, version string) *API {
 		schemes:           map[string]Scheme{},
 		grpcMethods:       map[string]*grpcMethod{},
 		mcpTools:          map[string]*grpcMethod{},
-		Docs: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			io.WriteString(w, docsHTML)
-		}),
-		mux: http.NewServeMux(),
-		reg: reg,
+		mux:               http.NewServeMux(),
+		reg:               reg,
 	}
+	a.Docs = http.HandlerFunc(a.docsPage)
 	a.root = &Group{api: a}
 	a.rebuild()
 	serveSpec := func(mime string, render func() ([]byte, error)) http.HandlerFunc {
@@ -131,6 +127,7 @@ func New(title, version string) *API {
 	a.mux.HandleFunc("GET /openapi.json", serveSpec("application/json", a.SpecJSON))
 	a.mux.HandleFunc("GET /openapi.yaml", serveSpec("application/yaml", a.SpecYAML))
 	a.mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) { a.Docs.ServeHTTP(w, r) })
+	a.mux.HandleFunc("GET /docs.json", a.serveDocsData)
 	a.mux.HandleFunc("GET /api.proto", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, a.ProtoFile())
@@ -157,7 +154,6 @@ func (a *API) Use(mws ...Middleware) {
 
 func (a *API) rebuild() { a.handler = a.wrap(a.mux) }
 
-// wrap puts h behind the API's middleware, as every route is.
 func (a *API) wrap(h http.Handler) http.Handler { return recoverer(chain(a.mws, recoverer(h))) }
 
 func chain(mws []Middleware, h http.Handler) http.Handler {
@@ -422,8 +418,7 @@ func (in *input) bind(api *API, w http.ResponseWriter, r *http.Request, v reflec
 			}
 		}
 		loc := p.in + "." + p.name
-		// Binding goes through JSON, which would silently swap invalid UTF-8 for U+FFFD and make two
-		// different inputs the same value. Refuse them instead.
+
 		if slices.ContainsFunc(raw, func(s string) bool { return !utf8.ValidString(s) }) {
 			errs = append(errs, &ErrorDetail{Location: loc, Message: "must be valid UTF-8"})
 			continue

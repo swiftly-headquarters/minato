@@ -32,7 +32,6 @@ func TestGRPCReflectionGoesThroughMiddleware(t *testing.T) {
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
-	// ServerReflectionRequest{list_services: ""}
 	call := func(auth string) (*http.Response, []byte) {
 		t.Helper()
 		req, _ := http.NewRequest("POST", srv.URL+"/grpc.reflection.v1.ServerReflection/ServerReflectionInfo", bytes.NewReader(frame([]byte("\x3a\x00"), 0)))
@@ -116,7 +115,7 @@ func TestGRPCStreamEndsWhenMiddlewareTimeoutFires(t *testing.T) {
 	if resp == nil {
 		t.FailNow()
 	}
-	// The client now keeps the stream open without sending: the call must still end on the timeout.
+
 	ended := make(chan []byte, 1)
 	go func() {
 		b, _ := io.ReadAll(resp.Body)

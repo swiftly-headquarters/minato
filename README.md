@@ -22,9 +22,10 @@ go get github.com/swiftly-headquarters/minato/server
 | `web`     | `Static` files, SPA fallback, a reverse `Proxy` and `Live`/`Ready` health checks, mounted with `server.Handle`.  |
 | `servertest` | An in-process typed client for tests.                                                                         |
 | `tests`   | External tests, mirroring the package layout.                                                                    |
+| `docs-ui` | The source of the `/docs` page: React with [kumiko](https://kumiko.swiftlylabs.net) components. Its build is committed in `server/docsui`. |
 | `example/app` | The API shared by both examples: middleware, hello, files, users and admin, served over REST and gRPC. |
 | `example/rest` | The REST example: docs, spec files, uploads, server-sent events, health and metrics, the embedded single-page app. |
-| `example/grpc` | The gRPC example: the shared API, plus `proto` to print the `.proto` file. |
+| `example/grpc` | The gRPC example: the shared API, one gRPC-only method of each stream kind, and `proto` to print the `.proto` file. |
 | `example/mcp` | The MCP example: a small notes API with four tools (one of them an SSE route), sessions, and one route that is not exposed. |
 
 ## Quick start
@@ -817,14 +818,29 @@ Client-supplied `X-Forwarded-*` headers are replaced, and an unreachable upstrea
 
 ## Docs page
 
-`/docs` is Stoplight Elements loaded from a CDN. That needs internet access in the browser, and `/openapi.json` always works without it. For a page with no external requests, or your own:
+`/docs` is an interactive API reference built into minato. It makes no external requests (no CDN, fonts included), so it works offline and behind a firewall, and the spec is inlined on each request, so it always matches the routes. It works under any prefix the API is mounted at.
+
+- **A workspace, not one long page:** a sidebar with every operation by tag, filterable by text and by method, and pages for the overview, each tag, the models and the history. Links such as `/docs#op/get-users-by-id` or `#model/User` open straight at that page. `Ctrl K` / `⌘K` or `/` searches operations, models and pages; `[` and `]` step through the operations; a light and a dark theme.
+- **Overview:** title, version, description, downloads of `openapi.json` and `openapi.yaml`, counts, a server picker (`api.Spec.Servers`, or the API itself when there are none), credentials for each security scheme, the language for samples, a first request you can copy, and the operations by tag.
+- **An operation** has its reference on one side and a console on the other; drag the divider to resize. The reference has the parameters by location with types and validation rules, the body for each media type, and every response with its headers, fields and an example body, plus links to the previous and next operation.
+- **The console** has three tabs. *Try it* sends a real request from the browser: path, query and header fields, a JSON body or a form with files, the credentials; the answer shows below it with status, time, size, headers and body, and server-sent events show as they arrive. *Code* shows the same request in Shell (curl), JavaScript (fetch), Python (requests), Go (net/http) or raw HTTP, following what you typed. *History* lists what this tab has sent; open one to see its response again and send it again.
+- **Models** shows each model's fields, an example, and the operations that use it.
+- **gRPC** appears when the API has gRPC methods (it does, unless `api.DisableGRPC` is set). A *gRPC* page lists the service, each method with its kind (unary, server, client or bidirectional stream), and `api.proto`, which you can download or read on the page. Each method has a page of its own: the request and response messages with field numbers and types, whether it is also a REST route, and the authentication it needs. Its console sends the call from the browser as `application/grpc-web+json` (over HTTP/1.1, so a browser can do it) and shows the answer with the gRPC status (`OK`, `NOT_FOUND`...) and the metadata; a server stream shows its messages as they arrive, and a client or bidirectional stream sends the messages of a JSON list up front. The *Code* tab has the call as grpcurl, as Go with grpc-go, and as the part of `api.proto` it uses.
+- **MCP** appears when a route is marked `MCP: true`. An *MCP* page has the endpoint, how to connect Claude Code, an `mcp.json` file, the TypeScript SDK or curl, and the tools. Each tool has a page with its arguments and result schema, whether a REST route backs it, and a console that calls it with `tools/call` (opening a session first when `api.MCPSessionTTL` is set) and shows the reply, with `tool error` when the tool answered with `isError`.
+- `GET /docs.json` is the gRPC and MCP description the page shows (`{"grpc": {...}, "mcp": {...}}`), made from the same data that serves them. The page carries it inline; the dev server fetches it.
+- A page on another origin than the API needs `middleware.CORS`. Credentials and history stay in the tab's memory and are never stored.
+- **Size:** about 1 MB (about 340 KB with `middleware.Gzip`), embedded in the binary.
+
+For something else:
 
 ```go
-api.Docs = api.OfflineDocs()
+api.Docs = api.OfflineDocs() // a plain page rendered on the server, with no JavaScript at all
 api.Docs = myHandler
 ```
 
-`OfflineDocs` renders the spec on the server: operations, parameters, bodies, responses and schemas, with no JavaScript, and it is read on each request so it always matches the spec.
+`OfflineDocs` renders operations, parameters, bodies, responses and schemas as HTML, for strict content security policies that refuse inline scripts. The default page has inline scripts and styles, so a CSP for `/docs` needs `script-src 'unsafe-inline'` and `style-src 'unsafe-inline'`.
+
+To change the page, edit `docs-ui` (see [Development](#development)).
 
 ## Spec files, CI and SDKs
 
@@ -871,14 +887,14 @@ A body that is a struct, map or slice is sent as JSON. A `string`, `[]byte` or `
 ```bash
 go run ./example/rest           # http://localhost:8080/docs, REST API with uploads, events, health and the SPA
 go run ./example/rest openapi     # print the spec (add a file name to write it, .yaml for YAML)
-OFFLINE_DOCS=1 go run ./example/rest   # /docs rendered by the server, no CDN
+OFFLINE_DOCS=1 go run ./example/rest   # /docs rendered by the server, no JavaScript
 SHUTDOWN_DELAY=5s go run ./example/rest # on SIGTERM, /readyz answers 503 "draining" for 5s before the server stops accepting
 WEB_PROXY=http://localhost:5173 go run ./example/rest   # proxy "/" to a dev server instead of the embedded build
 REQUEST_ID_PREFIX=ex go run ./example/rest              # custom request id generator: ex-<random>
 TLS_CERT=cert.pem TLS_KEY=key.pem go run ./example/rest # serve HTTPS
-go run ./example/grpc             # the shared API only, served over REST and gRPC on :8080
+go run ./example/grpc             # the shared API and three gRPC-only streams, served over REST and gRPC on :8080
 go run ./example/grpc proto       # print the .proto file (add a file name to write it)
-go run ./example/mcp              # a notes API with MCP tools at http://localhost:8080/mcp
+go run ./example/mcp              # a notes API with MCP tools at http://localhost:8080/mcp (ADDR sets the address)
 ```
 
 ## Development
@@ -889,3 +905,13 @@ go test ./...
 ```
 
 After changing the API, regenerate the committed spec: `go run ./example/rest openapi example/rest/openapi.json` and the same for `example/rest/openapi.yaml`.
+
+The docs page lives in `docs-ui` (Vite, React, Tailwind and [kumiko](https://kumiko.swiftlylabs.net) components, added with `npx shadcn add https://kumiko.swiftlylabs.net/r/<name>.json`). The built bundle is committed, so `go get` users need no Node:
+
+```bash
+cd docs-ui && npm ci
+npm run dev     # hot reload on :5173; reads the spec from an API on :8080 (go run ./example/rest)
+npm run build   # typechecks, then writes server/docsui/docs.js and docs.css; commit them
+```
+
+CI fails when the committed bundle differs from a fresh build.
