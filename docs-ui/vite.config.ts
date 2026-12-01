@@ -13,5 +13,6 @@ export default defineConfig(({ command }) => ({
     emptyOutDir: true,
     lib: { entry: "src/main.tsx", formats: ["iife"], name: "minatoDocs", fileName: () => "docs.js", cssFileName: "docs" },
     target: "es2022",
+    cssTarget: "chrome111",
   },
 }))
