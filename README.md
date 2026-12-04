@@ -885,7 +885,7 @@ The YAML is written by a small built-in converter from the JSON, so there is sti
 The spec feeds [takumi](https://github.com/swiftlylabs/takumi), which generates typed Go and TypeScript clients. CI generates a Go SDK from the example spec and vets it, and generates a TypeScript SDK, compiles it in strict mode and runs `tests/sdk/typescript/run.mjs` against the running example (JSON, a multipart upload, a catch-all path, bearer headers, 422 and 404 as errors). The Go SDK step:
 
 ```bash
-go install github.com/swiftlylabs/takumi@v0.1.4
+go install github.com/swiftlylabs/takumi@latest
 takumi -input example/rest/openapi.json -output ./sdk -lang go
 ```
 
