@@ -1,12 +1,13 @@
 import { useState } from "react"
-import { ArrowRightIcon, LockIcon, TriangleAlertIcon } from "lucide-react"
+import { ArrowRightIcon, LockIcon, PanelRightOpenIcon, TriangleAlertIcon } from "lucide-react"
 import { grpcID } from "@/lib/protocols"
 import { type Op, type Param, type Response, constraints, example, preferredMedia, requirements, resolve, typeLabel } from "@/lib/openapi"
-import { hrefOf, useDocs } from "@/lib/state"
+import { hrefOf, remember, stored, useDocs } from "@/lib/state"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { CodeBlockCopyButton } from "@/components/ui/code-block"
 import { Item, ItemActions, ItemContent, ItemMedia } from "@/components/ui/item"
 import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from "@/components/ui/pagination"
@@ -14,8 +15,9 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Code, Markdown, Method, Path, Status } from "@/components/bits"
-import { Console } from "@/components/console"
+import { Console, ConsoleControl } from "@/components/console"
 import { SchemaBody } from "@/components/schema"
 
 const groups: [Param["in"], string][] = [
@@ -34,16 +36,68 @@ export function OperationPage({ op }: { op: Op }) {
 
 export function Split({ reference, console }: { reference: React.ReactNode; console: React.ReactNode }) {
   const mobile = useIsMobile()
+  const [shown, setShown] = useState(() => stored("minato-docs-console") !== "0")
+  const show = (v: boolean) => {
+    setShown(v)
+    remember("minato-docs-console", v ? "1" : "0")
+  }
+  // Two stacked scroll areas leave each too short to use on a phone: switch between them instead.
+  if (mobile)
+    return (
+      <Tabs defaultValue="reference" className="h-full gap-0">
+        <div className="border-b px-3 py-2">
+          <TabsList variant="line">
+            <TabsTrigger value="reference">Reference</TabsTrigger>
+            <TabsTrigger value="try">Try it</TabsTrigger>
+          </TabsList>
+        </div>
+        <TabsContent value="reference" keepMounted className="relative min-h-0 flex-1">
+          <div className="absolute inset-0">
+            <ScrollArea className="h-full">{reference}</ScrollArea>
+          </div>
+        </TabsContent>
+        <TabsContent value="try" keepMounted className="relative min-h-0 flex-1">
+          <div className="absolute inset-0">{console}</div>
+        </TabsContent>
+      </Tabs>
+    )
+  if (!shown)
+    return (
+      <div className="relative h-full">
+        <ScrollArea className="h-full">
+          <div className="mx-auto max-w-3xl">{reference}</div>
+        </ScrollArea>
+        <Button variant="outline" size="sm" className="absolute top-3 right-3 z-10" onClick={() => show(true)}>
+          <PanelRightOpenIcon data-icon="inline-start" />
+          Try it
+        </Button>
+      </div>
+    )
   return (
-    <ResizablePanelGroup orientation={mobile ? "vertical" : "horizontal"} className="h-full">
-      <ResizablePanel defaultSize="52%" minSize="28%">
-        <ScrollArea className="h-full">{reference}</ScrollArea>
-      </ResizablePanel>
-      <ResizableHandle withHandle />
-      <ResizablePanel defaultSize="48%" minSize="28%">
-        {console}
-      </ResizablePanel>
-    </ResizablePanelGroup>
+    <ConsoleControl value={() => show(false)}>
+      <ResizablePanelGroup orientation="horizontal" className="h-full">
+        <ResizablePanel defaultSize="52%" minSize="28%">
+          <ScrollArea className="h-full">{reference}</ScrollArea>
+        </ResizablePanel>
+        <ResizableHandle withHandle />
+        <ResizablePanel defaultSize="48%" minSize="28%">
+          {console}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </ConsoleControl>
+  )
+}
+
+// Hash links would change the route, so the jump row scrolls to the section by id.
+function Jump({ sections }: { sections: readonly (readonly [string, string])[] }) {
+  return (
+    <nav aria-label="On this page" className="flex flex-wrap items-center gap-1.5">
+      {sections.map(([id, label]) => (
+        <Button key={id} variant="outline" size="xs" onClick={() => document.getElementById(`ref-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+          {label}
+        </Button>
+      ))}
+    </nav>
   )
 }
 
@@ -56,6 +110,11 @@ function Reference({ op }: { op: Op }) {
   const at = ops.findIndex((o) => o.id === op.id)
   const prev = ops[at - 1]
   const next = ops[at + 1]
+  const jumps = [
+    ...groups.filter(([where]) => op.parameters?.some((p) => p.in === where)),
+    ...(op.requestBody && media ? [["body", "Request body"] as const] : []),
+    ["responses", "Responses"] as const,
+  ]
   return (
     <div className="space-y-6 p-6">
       <header className="space-y-3">
@@ -71,6 +130,7 @@ function Reference({ op }: { op: Op }) {
             <CodeBlockCopyButton value={op.path} />
           </ItemActions>
         </Item>
+        {jumps.length > 2 && <Jump sections={jumps} />}
       </header>
 
       {op.deprecated && (
@@ -106,7 +166,7 @@ function Reference({ op }: { op: Op }) {
       {groups.map(([where, title]) => {
         const params = op.parameters?.filter((p) => p.in === where) ?? []
         return params.length ? (
-          <section key={where} className="space-y-2">
+          <section key={where} id={`ref-${where}`} className="space-y-2">
             <h2 className="text-sm font-semibold">{title}</h2>
             <ParamTable params={params} />
           </section>
@@ -114,7 +174,7 @@ function Reference({ op }: { op: Op }) {
       })}
 
       {op.requestBody && media && (
-        <section className="space-y-2">
+        <section id="ref-body" className="space-y-2">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               Request body
@@ -143,7 +203,7 @@ function Reference({ op }: { op: Op }) {
         </section>
       )}
 
-      <section className="space-y-2">
+      <section id="ref-responses" className="space-y-2">
         <h2 className="text-sm font-semibold">Responses</h2>
         <ResponseList op={op} />
       </section>

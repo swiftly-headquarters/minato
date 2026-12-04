@@ -68,7 +68,7 @@ export function Overview() {
         </ButtonGroup>
       </header>
 
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-4">
         {[
           ["Operations", ops.length],
           ...(protocols.grpc ? [["gRPC methods", protocols.grpc.methods.length]] : []),

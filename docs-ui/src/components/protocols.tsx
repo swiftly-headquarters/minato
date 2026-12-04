@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ArrowRightIcon, CheckIcon, ChevronRightIcon, CopyIcon, DownloadIcon, LockIcon, RotateCcwIcon, SendIcon, SquareIcon, ZapIcon } from "lucide-react"
+import { ArrowRightIcon, ChevronRightIcon, DownloadIcon, LockIcon, ZapIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { example, resolve } from "@/lib/openapi"
 import {
@@ -30,7 +30,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { CodeBlockCopyButton } from "@/components/ui/code-block"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from "@/components/ui/pagination"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
@@ -39,7 +38,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { AuthFields } from "@/components/auth"
 import { Code, KindBadge, Markdown, Path, ToolBadge } from "@/components/bits"
-import { ConsoleShell, Live, Response, Section } from "@/components/console"
+import { ConsoleShell, Live, RequestBar, Response, Section } from "@/components/console"
 import { Split } from "@/components/operation"
 import { Page } from "@/components/pages"
 import { SchemaBody } from "@/components/schema"
@@ -103,38 +102,6 @@ function Stacked({ request, live, entry }: { request: React.ReactNode; live: { b
         </div>
       </ResizablePanel>
     </ResizablePanelGroup>
-  )
-}
-
-function Buttons({ running, send, stop, reset, copy, copyLabel }: { running: boolean; send: () => void; stop: () => void; reset: () => void; copy: string; copyLabel: string }) {
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const t = setTimeout(() => setCopied(false), 1500)
-    return () => clearTimeout(t)
-  }, [copied])
-  return (
-    <ButtonGroup>
-      {running ? (
-        <Button size="sm" variant="outline" onClick={stop}>
-          <SquareIcon data-icon="inline-start" />
-          Stop
-        </Button>
-      ) : (
-        <Button size="sm" onClick={send}>
-          <SendIcon data-icon="inline-start" />
-          Send
-        </Button>
-      )}
-      <Button size="sm" variant="outline" onClick={reset}>
-        <RotateCcwIcon data-icon="inline-start" />
-        Reset
-      </Button>
-      <Button size="sm" variant="outline" onClick={() => navigator.clipboard.writeText(copy).then(() => setCopied(true)).catch(() => {})}>
-        {copied ? <CheckIcon data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}
-        {copied ? "Copied" : copyLabel}
-      </Button>
-    </ButtonGroup>
   )
 }
 
@@ -394,13 +361,7 @@ function RpcTry({ rpc }: { rpc: RPC }) {
       entry={entry}
       request={
         <>
-          <InputGroup>
-            <InputGroupAddon>
-              <Badge variant="outline">gRPC</Badge>
-            </InputGroupAddon>
-            <InputGroupInput readOnly value={url} title={url} className="font-mono text-xs" />
-          </InputGroup>
-          <Buttons running={!!live} send={send} stop={stop} reset={m.reset} copy={sample} copyLabel="Copy grpcurl" />
+          <RequestBar lead={<Badge variant="outline">gRPC</Badge>} url={url} running={!!live} send={send} stop={stop} reset={m.reset} copy={() => sample} copyLabel="Copy grpcurl" />
           <AuthFields security={rpc.security} />
           <Section title={m.multi ? "Messages" : "Message"}>
             <Textarea value={m.body} onChange={(e) => m.setBody(e.target.value)} spellCheck={false} className="min-h-40 font-mono text-xs" aria-label="Message" />
@@ -643,13 +604,7 @@ function ToolTry({ tool }: { tool: Tool }) {
       entry={entry}
       request={
         <>
-          <InputGroup>
-            <InputGroupAddon>
-              <Badge variant="outline">MCP</Badge>
-            </InputGroupAddon>
-            <InputGroupInput readOnly value={url} title={url} className="font-mono text-xs" />
-          </InputGroup>
-          <Buttons running={!!live} send={send} stop={stop} reset={a.reset} copy={sample} copyLabel="Copy curl" />
+          <RequestBar lead={<Badge variant="outline">MCP</Badge>} url={url} running={!!live} send={send} stop={stop} reset={a.reset} copy={() => sample} copyLabel="Copy curl" />
           <AuthFields security={tool.security} />
           <Section title="Arguments">
             <Textarea value={a.body} onChange={(e) => a.setBody(e.target.value)} spellCheck={false} className="min-h-40 font-mono text-xs" aria-label="Arguments" />

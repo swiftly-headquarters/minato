@@ -56,8 +56,6 @@ type State = {
   setCred: (scheme: string, field: "token" | "user" | "pass", value: string) => void
   filter: string
   setFilter: (text: string) => void
-  methods: string[]
-  setMethods: (methods: string[]) => void
   draft: (op: Op) => Inputs
   setDraft: (op: Op, inputs: Inputs) => void
   resetDraft: (op: Op) => void
@@ -75,7 +73,7 @@ const Ctx = createContext<State | null>(null)
 
 export const useDocs = () => use(Ctx)!
 
-const stored = (key: string) => {
+export const stored = (key: string) => {
   try {
     return localStorage.getItem(key)
   } catch {
@@ -83,7 +81,7 @@ const stored = (key: string) => {
   }
 }
 
-const remember = (key: string, value: string) => {
+export const remember = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value)
   } catch {
@@ -153,7 +151,6 @@ export function DocsProvider({ spec, protocols, children }: { spec: Spec; protoc
   const [mcpClient, setMcpClientState] = useState<MCPClientID>(() => pick(mcpClients, stored("minato-docs-mcp"), "claude"))
   const [creds, setCreds] = useState<Credentials>({})
   const [filter, setFilter] = useState("")
-  const [methods, setMethods] = useState<string[]>([])
   const [drafts, setDrafts] = useState<Record<string, Inputs>>({})
   const [texts, setTexts] = useState<Record<string, string>>({})
   const [history, setHistory] = useState<Sent[]>([])
@@ -237,9 +234,9 @@ export function DocsProvider({ spec, protocols, children }: { spec: Spec; protoc
   const value = useMemo(
     () => ({
       spec, protocols, tags, ops, route, go, servers, server, setServer, client, setClient, grpcClient, setGrpcClient, mcpClient, setMcpClient,
-      creds, setCred, filter, setFilter, methods, setMethods, draft, setDraft, resetDraft, text, setText, resetText, history, record, clearHistory, focus, show,
+      creds, setCred, filter, setFilter, draft, setDraft, resetDraft, text, setText, resetText, history, record, clearHistory, focus, show,
     }),
-    [spec, protocols, tags, ops, route, go, servers, server, client, setClient, grpcClient, setGrpcClient, mcpClient, setMcpClient, creds, setCred, filter, methods, draft, setDraft, resetDraft, text, setText, resetText, history, record, clearHistory, focus, show],
+    [spec, protocols, tags, ops, route, go, servers, server, client, setClient, grpcClient, setGrpcClient, mcpClient, setMcpClient, creds, setCred, filter, draft, setDraft, resetDraft, text, setText, resetText, history, record, clearHistory, focus, show],
   )
   return <Ctx value={value}>{children}</Ctx>
 }

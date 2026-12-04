@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from "react"
-import { ChevronRightIcon, CopyIcon, CheckIcon, RotateCcwIcon, SendIcon, SquareIcon, Trash2Icon, HistoryIcon, ZapIcon } from "lucide-react"
+import { createContext, use, useEffect, useRef, useState } from "react"
+import { ChevronRightIcon, CopyIcon, CheckIcon, PanelRightCloseIcon, RotateCcwIcon, SendIcon, SquareIcon, Trash2Icon, HistoryIcon, ZapIcon } from "lucide-react"
 import { type Op, constraints, resolve, typeLabel } from "@/lib/openapi"
 import { type Inputs, binaryField, buildRequest, clients, formMedia, snippet } from "@/lib/request"
 import { type Sent, useDocs } from "@/lib/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { ButtonGroup } from "@/components/ui/button-group"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
@@ -44,17 +43,87 @@ export function Console({ op }: { op: Op }) {
   return <ConsoleShell scope={op.id} tryIt={<TryIt op={op} />} code={<CodeTab op={op} />} />
 }
 
+// Set by the side-by-side layout so the console can offer to hide itself; null where it cannot (mobile tabs).
+export const ConsoleControl = createContext<(() => void) | null>(null)
+
+// Always visible above the form: the URL, Send, and Ctrl/Cmd+Enter from any field.
+export function RequestBar({ lead, url, running, send, stop, reset, copy, copyLabel }: {
+  lead: React.ReactNode
+  url: string
+  running: boolean
+  send: () => void
+  stop: () => void
+  reset: () => void
+  copy: () => string
+  copyLabel: string
+}) {
+  const [copied, setCopied] = useState(false)
+  const bar = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), 1500)
+    return () => clearTimeout(t)
+  }, [copied])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // offsetParent is null while the Try it tab is hidden, so Send never fires from the Code tab.
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || !bar.current?.offsetParent) return
+      e.preventDefault()
+      if (!running) send()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [running, send])
+  return (
+    <div ref={bar} className="sticky top-0 z-10 -mx-3 -mt-3 flex items-center gap-2 border-b bg-background px-3 py-2">
+      <InputGroup className="min-w-0 flex-1">
+        <InputGroupAddon>{lead}</InputGroupAddon>
+        <InputGroupInput readOnly value={url} title={url} className="font-mono text-xs" />
+      </InputGroup>
+      {running ? (
+        <Button size="sm" variant="outline" onClick={stop}>
+          <SquareIcon data-icon="inline-start" />
+          Stop
+        </Button>
+      ) : (
+        <Button size="sm" onClick={send} title="Send (Ctrl+Enter)">
+          <SendIcon data-icon="inline-start" />
+          Send
+        </Button>
+      )}
+      <Button size="icon-sm" variant="ghost" onClick={reset} aria-label="Reset" title="Reset to the example">
+        <RotateCcwIcon />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={copyLabel}
+        title={copyLabel}
+        onClick={() => navigator.clipboard.writeText(copy()).then(() => setCopied(true)).catch(() => {})}
+      >
+        {copied ? <CheckIcon /> : <CopyIcon />}
+      </Button>
+    </div>
+  )
+}
+
 export function ConsoleShell({ scope, tryIt, code }: { scope: string; tryIt: React.ReactNode; code: React.ReactNode }) {
   const { history } = useDocs()
+  const hide = use(ConsoleControl)
   const [tab, setTab] = useState("try")
   return (
     <Tabs value={tab} onValueChange={(v) => setTab(v as string)} className="h-full gap-0">
-      <div className="border-b px-3 py-2">
+      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
         <TabsList variant="line">
           <TabsTrigger value="try">Try it</TabsTrigger>
           <TabsTrigger value="code">Code</TabsTrigger>
           <TabsTrigger value="history">History{history.length > 0 && ` (${history.length})`}</TabsTrigger>
         </TabsList>
+        {hide && (
+          <Button variant="ghost" size="icon-sm" onClick={hide} aria-label="Hide this panel" title="Hide this panel">
+            <PanelRightCloseIcon />
+          </Button>
+        )}
       </div>
       <TabsContent value="try" keepMounted className="relative min-h-0 flex-1">
         <div className="absolute inset-0">{tryIt}</div>
@@ -73,14 +142,8 @@ function TryIt({ op }: { op: Op }) {
   const { spec, server, creds, draft, setDraft, resetDraft, history, record, focus } = useDocs()
   const inputs = draft(op)
   const [live, setLive] = useState<{ body: string } | null>(null)
-  const [copied, setCopied] = useState(false)
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
-  useEffect(() => {
-    if (!copied) return
-    const t = setTimeout(() => setCopied(false), 1500)
-    return () => clearTimeout(t)
-  }, [copied])
 
   const req = buildRequest(spec, op, server, inputs, creds, false)
   const set = (where: "path" | "query" | "header", name: string, v: string) =>
@@ -141,42 +204,16 @@ function TryIt({ op }: { op: Op }) {
     <ResizablePanelGroup orientation="vertical" className="h-full">
       <ResizablePanel defaultSize="55%" minSize="25%">
         <div className="h-full space-y-5 overflow-auto p-3">
-          <InputGroup>
-            <InputGroupAddon>
-              <Method method={op.method} />
-            </InputGroupAddon>
-            <InputGroupInput readOnly value={req.url} title={req.url} className="font-mono text-xs" />
-          </InputGroup>
-          <ButtonGroup>
-            {live ? (
-              <Button size="sm" variant="outline" onClick={() => abort.current?.abort()}>
-                <SquareIcon data-icon="inline-start" />
-                Stop
-              </Button>
-            ) : (
-              <Button size="sm" onClick={send}>
-                <SendIcon data-icon="inline-start" />
-                Send
-              </Button>
-            )}
-            <Button size="sm" variant="outline" onClick={() => resetDraft(op)}>
-              <RotateCcwIcon data-icon="inline-start" />
-              Reset
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                navigator.clipboard
-                  .writeText(snippet("shell", buildRequest(spec, op, server, inputs, creds, true)))
-                  .then(() => setCopied(true))
-                  .catch(() => {})
-              }
-            >
-              {copied ? <CheckIcon data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}
-              {copied ? "Copied" : "Copy cURL"}
-            </Button>
-          </ButtonGroup>
+          <RequestBar
+            lead={<Method method={op.method} />}
+            url={req.url}
+            running={!!live}
+            send={send}
+            stop={() => abort.current?.abort()}
+            reset={() => resetDraft(op)}
+            copy={() => snippet("shell", buildRequest(spec, op, server, inputs, creds, true))}
+            copyLabel="Copy cURL"
+          />
 
           <AuthFields op={op} />
           {(["path", "query", "header"] as const).map((where) => {

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import { KeyRoundIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { type Route, hrefOf, useDocs } from "@/lib/state"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
@@ -87,8 +88,8 @@ export function App() {
               <BreadcrumbList className="flex-nowrap">
                 {trail.map(([label, href], i) => (
                   <Fragment key={label + i}>
-                    {i > 0 && <BreadcrumbSeparator />}
-                    <BreadcrumbItem className="min-w-0">
+                    {i > 0 && <BreadcrumbSeparator className="hidden sm:block" />}
+                    <BreadcrumbItem className={cn("min-w-0", href && "hidden sm:inline-flex")}>
                       {href ? <BreadcrumbLink href={href} className="capitalize">{label}</BreadcrumbLink> : <BreadcrumbPage className="truncate capitalize">{label}</BreadcrumbPage>}
                     </BreadcrumbItem>
                   </Fragment>
@@ -96,7 +97,7 @@ export function App() {
               </BreadcrumbList>
             </Breadcrumb>
             <Select value={server} onValueChange={(v) => setServer(v as string)}>
-              <SelectTrigger size="sm" className="hidden w-52 font-mono text-xs md:flex" aria-label="Server">
+              <SelectTrigger size="sm" className="w-28 font-mono text-xs sm:w-40 lg:w-52" aria-label="Server">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
@@ -109,9 +110,9 @@ export function App() {
             </Select>
             {hasAuth && (
               <Popover>
-                <PopoverTrigger render={<Button variant={signedIn ? "secondary" : "outline"} size="sm" />}>
+                <PopoverTrigger render={<Button variant={signedIn ? "secondary" : "outline"} size="sm" aria-label="Auth" />}>
                   <KeyRoundIcon data-icon="inline-start" />
-                  Auth
+                  <span className="hidden sm:inline">Auth</span>
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-80">
                   <AuthFields />
