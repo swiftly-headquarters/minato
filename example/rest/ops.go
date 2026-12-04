@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/example/store"
-	"github.com/swiftly-headquarters/minato/middleware"
-	"github.com/swiftly-headquarters/minato/server"
-	"github.com/swiftly-headquarters/minato/web"
+	"github.com/swiftlylabs/minato/example/store"
+	"github.com/swiftlylabs/minato/middleware"
+	"github.com/swiftlylabs/minato/server"
+	"github.com/swiftlylabs/minato/web"
 )
 
 func registerOps(api *server.API, metrics *middleware.Metrics) {

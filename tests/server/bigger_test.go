@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func mustPanic(t *testing.T, what string, f func()) {

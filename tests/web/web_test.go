@@ -10,9 +10,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/swiftly-headquarters/minato/middleware"
-	"github.com/swiftly-headquarters/minato/server"
-	"github.com/swiftly-headquarters/minato/web"
+	"github.com/swiftlylabs/minato/middleware"
+	"github.com/swiftlylabs/minato/server"
+	"github.com/swiftlylabs/minato/web"
 )
 
 func files() fstest.MapFS {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 type foldedIn struct {

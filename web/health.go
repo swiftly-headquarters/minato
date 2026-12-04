@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 type Check func(ctx context.Context) error

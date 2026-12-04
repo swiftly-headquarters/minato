@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swiftly-headquarters/minato/middleware"
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/middleware"
+	"github.com/swiftlylabs/minato/server"
 )
 
 var hexID = regexp.MustCompile(`^[0-9a-f]{32}$`)

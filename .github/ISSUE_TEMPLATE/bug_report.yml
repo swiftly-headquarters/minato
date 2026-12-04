@@ -16,7 +16,7 @@ body:
     id: version
     attributes:
       label: minato Version
-      description: Output of `go list -m github.com/swiftly-headquarters/minato`, the release tag, or the commit hash you built.
+      description: Output of `go list -m github.com/swiftlylabs/minato`, the release tag, or the commit hash you built.
       placeholder: e.g., v1.0.0, or 13d759c
     validations:
       required: true

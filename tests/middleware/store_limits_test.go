@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/middleware"
+	"github.com/swiftlylabs/minato/middleware"
 )
 
 func TestMemoryStoreEvictsFinishedEntriesOnly(t *testing.T) {

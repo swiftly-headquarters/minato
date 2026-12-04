@@ -1,3 +1,3 @@
-module github.com/swiftly-headquarters/minato
+module github.com/swiftlylabs/minato
 
 go 1.24

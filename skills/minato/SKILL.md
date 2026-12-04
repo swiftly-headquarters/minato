@@ -1,13 +1,13 @@
 ---
 name: minato
-description: Write and change HTTP and gRPC endpoints with minato, a Go app server framework where each route is a typed function and its input and output structs define binding, validation and the OpenAPI 3.1 document. Covers path, query, header and cookie params, JSON bodies, custom validation hooks, PATCH with optional and nullable fields, other request body formats, several response types per route, form and file uploads, streaming and server-sent events, response formats, protobuf request and response bodies, gRPC (unary, client, server and bidirectional streams, reflection) with a generated .proto and clients, validation errors nested by field, groups, middleware (logging, CORS, gzip, timeouts), security, serving static files, a single-page app or a reverse proxy to a dev server, writing the OpenAPI spec to a file or checking it in CI, generating SDKs from it with takumi, running over TLS or a unix socket with start and stop hooks, in-process API tests, request IDs, bearer auth, rate limiting, health checks, Prometheus metrics, ETags. Use when a Go project imports github.com/swiftly-headquarters/minato/server, middleware, web or servertest, or when asked to add or edit an endpoint, request or response type, validation rule, upload, stream, error response, gRPC method, protobuf message or API spec in such a project.
+description: Write and change HTTP and gRPC endpoints with minato, a Go app server framework where each route is a typed function and its input and output structs define binding, validation and the OpenAPI 3.1 document. Covers path, query, header and cookie params, JSON bodies, custom validation hooks, PATCH with optional and nullable fields, other request body formats, several response types per route, form and file uploads, streaming and server-sent events, response formats, protobuf request and response bodies, gRPC (unary, client, server and bidirectional streams, reflection) with a generated .proto and clients, validation errors nested by field, groups, middleware (logging, CORS, gzip, timeouts), security, serving static files, a single-page app or a reverse proxy to a dev server, writing the OpenAPI spec to a file or checking it in CI, generating SDKs from it with takumi, running over TLS or a unix socket with start and stop hooks, in-process API tests, request IDs, bearer auth, rate limiting, health checks, Prometheus metrics, ETags. Use when a Go project imports github.com/swiftlylabs/minato/server, middleware, web or servertest, or when asked to add or edit an endpoint, request or response type, validation rule, upload, stream, error response, gRPC method, protobuf message or API spec in such a project.
 ---
 
 # minato
 
 Go app server framework, standard library only. A handler is a plain function; its input and output struct types drive request binding, validation and the OpenAPI spec. Routes are registered in code: no code generation, no file-based routing.
 
-Install: `go get github.com/swiftly-headquarters/minato/server`. Needs Go 1.24+.
+Install: `go get github.com/swiftlylabs/minato/server`. Needs Go 1.24+.
 
 ## Skeleton
 
@@ -221,7 +221,7 @@ server.Get(admin, "/stats", stats)                // GET /v1/admin/stats
 
 ## Middleware package
 
-`github.com/swiftly-headquarters/minato/middleware`, all plain `func(http.Handler) http.Handler`:
+`github.com/swiftlylabs/minato/middleware`, all plain `func(http.Handler) http.Handler`:
 
 - `Logger(*slog.Logger)`: one line per request (method, path without query, status, bytes, duration); nil uses `slog.Default()`.
 - `CORS(CORSConfig{AllowOrigins, AllowMethods, AllowHeaders, ExposeHeaders, AllowCredentials, MaxAge})`: install with `api.Use`, never on a group, because preflights match no route. `AllowCredentials` with `"*"` panics.
@@ -242,7 +242,7 @@ Typical order (first = outermost): `api.Use(middleware.RequestID(ids), middlewar
 
 ## Static files, SPAs and proxies
 
-`github.com/swiftly-headquarters/minato/web` returns plain `http.Handler`s; mount them with `server.Handle(r, pattern, h)` (`r` is the `*API` or a `*Group`; the group prefix and middleware apply; not in the spec).
+`github.com/swiftlylabs/minato/web` returns plain `http.Handler`s; mount them with `server.Handle(r, pattern, h)` (`r` is the `*API` or a `*Group`; the group prefix and middleware apply; not in the spec).
 
 ```go
 build, _ := fs.Sub(dist, "dist")                                   // dist is an embed.FS of the front-end build
@@ -310,7 +310,7 @@ Security schemes beyond a `Verify` hook (OAuth flows, scope checks beyond what `
 
 ## Testing
 
-Use `github.com/swiftly-headquarters/minato/servertest`, which calls the API in process (no ports):
+Use `github.com/swiftlylabs/minato/servertest`, which calls the API in process (no ports):
 
 ```go
 c := servertest.New(t, api)                        // build api in a helper so tests exercise real registration and catch startup panics

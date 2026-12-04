@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func registerExtras(api *server.API) {

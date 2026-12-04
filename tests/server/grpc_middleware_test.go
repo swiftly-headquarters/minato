@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func TestGRPCReflectionGoesThroughMiddleware(t *testing.T) {

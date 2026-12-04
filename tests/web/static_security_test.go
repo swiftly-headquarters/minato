@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/swiftly-headquarters/minato/web"
+	"github.com/swiftlylabs/minato/web"
 )
 
 func getStatic(h http.Handler, target string) *httptest.ResponseRecorder {

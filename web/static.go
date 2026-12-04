@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 type Config struct {

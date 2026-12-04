@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swiftly-headquarters/minato/server"
-	"github.com/swiftly-headquarters/minato/servertest"
+	"github.com/swiftlylabs/minato/server"
+	"github.com/swiftlylabs/minato/servertest"
 )
 
 type user struct {

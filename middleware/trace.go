@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 type Tracer interface {

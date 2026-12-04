@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 var fzProtoIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

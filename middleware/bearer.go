@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func Bearer(verify func(ctx context.Context, token string) (context.Context, error)) func(http.Handler) http.Handler {

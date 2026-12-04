@@ -1,7 +1,7 @@
 # Minato
 
-[![Build Status](https://img.shields.io/github/actions/workflow/status/swiftly-headquarters/minato/build.yml?branch=main)](https://github.com/swiftly-headquarters/minato/actions)
-[![Release](https://img.shields.io/github/v/release/swiftly-headquarters/minato?include_prereleases)](https://github.com/swiftly-headquarters/minato/releases)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/swiftlylabs/minato/build.yml?branch=main)](https://github.com/swiftlylabs/minato/actions)
+[![Release](https://img.shields.io/github/v/release/swiftlylabs/minato?include_prereleases)](https://github.com/swiftlylabs/minato/releases)
 
 App server framework for Go: typed handler functions, request validation and generated OpenAPI 3.1.
 
@@ -10,7 +10,7 @@ Standard library only.
 ## Install
 
 ```bash
-go get github.com/swiftly-headquarters/minato/server
+go get github.com/swiftlylabs/minato/server
 ```
 
 ## Layout
@@ -862,10 +862,10 @@ if [ -n "$(git status --porcelain -- example/rest/openapi.json)" ]; then git --n
 
 The YAML is written by a small built-in converter from the JSON, so there is still no dependency, and every string and ambiguous key (`"on"`, `"200"`, `"null"`) is quoted. The in-repo tests check the quoting rules, not full YAML parsing, because that needs a YAML library.
 
-The spec feeds [takumi](https://github.com/swiftly-headquarters/takumi), which generates typed Go and TypeScript clients. CI generates a Go SDK from the example spec and vets it, and generates a TypeScript SDK, compiles it in strict mode and runs `tests/sdk/typescript/run.mjs` against the running example (JSON, a multipart upload, a catch-all path, bearer headers, 422 and 404 as errors). The Go SDK step:
+The spec feeds [takumi](https://github.com/swiftlylabs/takumi), which generates typed Go and TypeScript clients. CI generates a Go SDK from the example spec and vets it, and generates a TypeScript SDK, compiles it in strict mode and runs `tests/sdk/typescript/run.mjs` against the running example (JSON, a multipart upload, a catch-all path, bearer headers, 422 and 404 as errors). The Go SDK step:
 
 ```bash
-go install github.com/swiftly-headquarters/takumi@v0.1.1
+go install github.com/swiftlylabs/takumi@v0.1.1
 takumi -input example/rest/openapi.json -output ./sdk -lang go
 ```
 

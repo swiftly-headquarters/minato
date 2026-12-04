@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/middleware"
+	"github.com/swiftlylabs/minato/middleware"
 )
 
 func Run(t *testing.T, newStore func(t *testing.T) middleware.IdempotencyStore) {

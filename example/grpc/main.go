@@ -4,7 +4,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/swiftly-headquarters/minato/example/app"
+	"github.com/swiftlylabs/minato/example/app"
 )
 
 func main() {

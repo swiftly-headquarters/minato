@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 type Number struct {

@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/swiftly-headquarters/minato/example/store"
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/example/store"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func registerAdmin(api *server.API) {

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/middleware"
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/middleware"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func okHandler(ctx context.Context, _ *empty) (*empty, error) { return nil, nil }

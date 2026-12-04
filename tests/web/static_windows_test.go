@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/swiftly-headquarters/minato/web"
+	"github.com/swiftlylabs/minato/web"
 )
 
 func shortNameOf(t *testing.T, long string) string {

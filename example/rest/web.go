@@ -6,8 +6,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/swiftly-headquarters/minato/server"
-	"github.com/swiftly-headquarters/minato/web"
+	"github.com/swiftlylabs/minato/server"
+	"github.com/swiftlylabs/minato/web"
 )
 
 //go:embed dist

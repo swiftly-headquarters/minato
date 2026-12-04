@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 type Note struct {

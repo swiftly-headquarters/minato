@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 type fzMapsIO struct {

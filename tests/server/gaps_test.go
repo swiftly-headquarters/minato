@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func specJSON(t *testing.T, api *server.API) map[string]any {

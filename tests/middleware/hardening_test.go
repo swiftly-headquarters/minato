@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/middleware"
-	"github.com/swiftly-headquarters/minato/middleware/idempotencytest"
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/middleware"
+	"github.com/swiftlylabs/minato/middleware/idempotencytest"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func TestSecureHeadersDefaults(t *testing.T) {

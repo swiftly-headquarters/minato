@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/swiftly-headquarters/minato/server"
+	"github.com/swiftlylabs/minato/server"
 )
 
 func Proxy(target string) (http.Handler, error) {
