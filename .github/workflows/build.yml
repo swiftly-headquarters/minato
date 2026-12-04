@@ -68,7 +68,7 @@ jobs:
 
       - name: Generate a Go SDK from the spec with takumi and compile it
         run: |
-          go install github.com/swiftlylabs/takumi@v0.1.1
+          go install github.com/swiftlylabs/takumi@v0.1.4
           takumi -input example/rest/openapi.json -output "$RUNNER_TEMP/sdk" -lang go
           cd "$RUNNER_TEMP/sdk"
           go mod init sdkcheck

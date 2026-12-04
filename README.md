@@ -15,18 +15,18 @@ go get github.com/swiftlylabs/minato/server
 
 ## Layout
 
-| Package   | Purpose                                                                                                          |
-| --------- | ---------------------------------------------------------------------------------------------------------------- |
-| `server`  | The framework: typed handlers, request binding and validation, RFC 9457 errors, OpenAPI document and docs page. |
-| `middleware` | `RequestID`, `Logger`, `CORS`, `Gzip`, `Timeout`, `Bearer`, `RateLimit` and `Metrics` as plain `net/http` middleware. |
-| `web`     | `Static` files, SPA fallback, a reverse `Proxy` and `Live`/`Ready` health checks, mounted with `server.Handle`.  |
-| `servertest` | An in-process typed client for tests.                                                                         |
-| `tests`   | External tests, mirroring the package layout.                                                                    |
-| `docs-ui` | The source of the `/docs` page: React with [kumiko](https://kumiko.swiftlylabs.net) components. Its build is committed in `server/docsui`. |
-| `example/app` | The API shared by both examples: middleware, hello, files, users and admin, served over REST and gRPC. |
-| `example/rest` | The REST example: docs, spec files, uploads, server-sent events, health and metrics, the embedded single-page app. |
-| `example/grpc` | The gRPC example: the shared API, one gRPC-only method of each stream kind, and `proto` to print the `.proto` file. |
-| `example/mcp` | The MCP example: a small notes API with four tools (one of them an SSE route), sessions, and one route that is not exposed. |
+| Package        | Purpose                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server`       | The framework: typed handlers, request binding and validation, RFC 9457 errors, OpenAPI document and docs page.                            |
+| `middleware`   | `RequestID`, `Logger`, `CORS`, `Gzip`, `Timeout`, `Bearer`, `RateLimit` and `Metrics` as plain `net/http` middleware.                      |
+| `web`          | `Static` files, SPA fallback, a reverse `Proxy` and `Live`/`Ready` health checks, mounted with `server.Handle`.                            |
+| `servertest`   | An in-process typed client for tests.                                                                                                      |
+| `tests`        | External tests, mirroring the package layout.                                                                                              |
+| `docs-ui`      | The source of the `/docs` page: React with [kumiko](https://kumiko.swiftlylabs.net) components. Its build is committed in `server/docsui`. |
+| `example/app`  | The API shared by both examples: middleware, hello, files, users and admin, served over REST and gRPC.                                     |
+| `example/rest` | The REST example: docs, spec files, uploads, server-sent events, health and metrics, the embedded single-page app.                         |
+| `example/grpc` | The gRPC example: the shared API, one gRPC-only method of each stream kind, and `proto` to print the `.proto` file.                        |
+| `example/mcp`  | The MCP example: a small notes API with four tools (one of them an SSE route), sessions, and one route that is not exposed.                |
 
 ## Quick start
 
@@ -219,17 +219,37 @@ A 422 reports every problem found in one response, up to 100: parameters, body f
 
 ```json
 {
-  "title": "Unprocessable Entity", "status": 422, "detail": "validation failed",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "validation failed",
   "errors": [
-    {"location": "query.limit", "message": "expected number >= 1", "value": 0},
-    {"location": "body.addr.city", "message": "expected length >= 2", "value": "x"},
-    {"location": "body.items[1].qty", "message": "expected number >= 1", "value": 0}
+    {
+      "location": "query.limit",
+      "message": "expected number >= 1",
+      "value": 0
+    },
+    {
+      "location": "body.addr.city",
+      "message": "expected length >= 2",
+      "value": "x"
+    },
+    {
+      "location": "body.items[1].qty",
+      "message": "expected number >= 1",
+      "value": 0
+    }
   ],
   "fields": {
-    "query": {"limit": {"_errors": [{"message": "expected number >= 1"}]}},
+    "query": {
+      "limit": { "_errors": [{ "message": "expected number >= 1" }] }
+    },
     "body": {
-      "addr": {"city": {"_errors": [{"message": "expected length >= 2"}]}},
-      "items": {"1": {"qty": {"_errors": [{"message": "expected number >= 1"}]}}}
+      "addr": {
+        "city": { "_errors": [{ "message": "expected length >= 2" }] }
+      },
+      "items": {
+        "1": { "qty": { "_errors": [{ "message": "expected number >= 1" }] } }
+      }
     }
   }
 }
@@ -287,17 +307,17 @@ The gRPC commands below were run against `go run ./example/grpc` (service `minat
 
 ### How routes become methods
 
-| In your code | In gRPC |
-| --- | --- |
-| `server.Get(api, "/users/{id}", ...)` with `OperationID` `get-users-by-id` (the default) | method `GetUsersById` on the service `api.GRPCService` |
-| `path`, `query`, `header`, `cookie` fields of the input | fields of the request message, named after the parameter (`X-Trace` becomes `X_Trace`, with a `json_name`) |
-| the input's `Body` | the request field `body` |
-| the input's `Form` fields | fields of the request message; a file field is `bytes` (its content) |
-| `header` fields of the output | fields of the response message |
-| the output's `Body` | the response field `body` |
-| an output `Body` that is `server.SSE` | a server stream of `{id, event, data}` messages, one per event as it is sent |
-| an output `Body` that is an `io.Reader` | a server stream of `{body}` messages, one per write |
-| middleware, `Security` schemes, validation, the handler | unchanged: a call is turned into an ordinary request |
+| In your code                                                                             | In gRPC                                                                                                    |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `server.Get(api, "/users/{id}", ...)` with `OperationID` `get-users-by-id` (the default) | method `GetUsersById` on the service `api.GRPCService`                                                     |
+| `path`, `query`, `header`, `cookie` fields of the input                                  | fields of the request message, named after the parameter (`X-Trace` becomes `X_Trace`, with a `json_name`) |
+| the input's `Body`                                                                       | the request field `body`                                                                                   |
+| the input's `Form` fields                                                                | fields of the request message; a file field is `bytes` (its content)                                       |
+| `header` fields of the output                                                            | fields of the response message                                                                             |
+| the output's `Body`                                                                      | the response field `body`                                                                                  |
+| an output `Body` that is `server.SSE`                                                    | a server stream of `{id, event, data}` messages, one per event as it is sent                               |
+| an output `Body` that is an `io.Reader`                                                  | a server stream of `{body}` messages, one per write                                                        |
+| middleware, `Security` schemes, validation, the handler                                  | unchanged: a call is turned into an ordinary request                                                       |
 
 - Two routes that end up with the same method name panic at registration. Set `o.OperationID` on one of them.
 - `[]byte` bodies are `bytes`. A form route receives the message as a form (multipart when it has files); an uploaded file is named after its field, because a message has no file names.
@@ -397,31 +417,31 @@ for _, d := range status.Convert(err).Details() {
 }
 ```
 
-| HTTP status of the handler | gRPC code |
-| --- | --- |
-| 400, 406, 415, 422 | `InvalidArgument` |
-| 401 | `Unauthenticated` |
-| 403 | `PermissionDenied` |
-| 404 | `NotFound` |
-| 409 | `Aborted` |
-| 412 and other 4xx | `FailedPrecondition` |
-| 413, 429 | `ResourceExhausted` |
-| 408, 504, an expired `grpc-timeout` | `DeadlineExceeded` |
-| the client cancelled the call | `Cancelled` |
-| 501 | `Unimplemented` |
-| 502, 503 | `Unavailable` |
-| other 5xx | `Internal` |
+| HTTP status of the handler          | gRPC code            |
+| ----------------------------------- | -------------------- |
+| 400, 406, 415, 422                  | `InvalidArgument`    |
+| 401                                 | `Unauthenticated`    |
+| 403                                 | `PermissionDenied`   |
+| 404                                 | `NotFound`           |
+| 409                                 | `Aborted`            |
+| 412 and other 4xx                   | `FailedPrecondition` |
+| 413, 429                            | `ResourceExhausted`  |
+| 408, 504, an expired `grpc-timeout` | `DeadlineExceeded`   |
+| the client cancelled the call       | `Cancelled`          |
+| 501                                 | `Unimplemented`      |
+| 502, 503                            | `Unavailable`        |
+| other 5xx                           | `Internal`           |
 
 Unknown services and methods are `Unimplemented`, and a message that does not parse is `InvalidArgument` (`invalid request message: ...`). A single message is limited to `api.MaxBodyBytes` (or the route's `MaxBodyBytes`), before and after decompression, and is `ResourceExhausted` when larger.
 
 ### Codecs
 
-| Content-Type | Meaning |
-| --- | --- |
-| `application/grpc`, `application/grpc+proto` | protobuf, what generated clients and `grpcurl` use |
-| `application/grpc+json` | JSON messages with the same field names as REST. It also accepts what `protojson` writes: 64-bit integers as strings and omitted zero values. |
+| Content-Type                                                                      | Meaning                                                                                                                                        |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `application/grpc`, `application/grpc+proto`                                      | protobuf, what generated clients and `grpcurl` use                                                                                             |
+| `application/grpc+json`                                                           | JSON messages with the same field names as REST. It also accepts what `protojson` writes: 64-bit integers as strings and omitted zero values.  |
 | `application/grpc-web`, `application/grpc-web+proto`, `application/grpc-web+json` | gRPC-web, for browsers. Works over HTTP/1.1 too. The `grpc-status` trailer is sent as a trailer frame in the body, and errors as headers only. |
-| `application/grpc-web-text`, `+proto`, `+json` | gRPC-web with the body base64-encoded both ways, for clients that cannot read binary responses. |
+| `application/grpc-web-text`, `+proto`, `+json`                                    | gRPC-web with the body base64-encoded both ways, for clients that cannot read binary responses.                                                |
 
 To use JSON from grpc-go, register a codec named `json` (for example one built on `protojson`) and call with `grpc.CallContentSubtype("json")`.
 
@@ -467,18 +487,18 @@ Duplicate or reserved numbers panic at registration. Fields without a tag take t
 
 ### What protobuf can carry
 
-| Go | Protobuf |
-| --- | --- |
-| `string`, `bool` | `string`, `bool` |
+| Go                                                     | Protobuf                             |
+| ------------------------------------------------------ | ------------------------------------ |
+| `string`, `bool`                                       | `string`, `bool`                     |
 | `int32`, `int64` (`int` is 64-bit), `uint32`, `uint64` | `int32`, `int64`, `uint32`, `uint64` |
-| `float32`, `float64` | `float`, `double` |
-| `[]byte` | `bytes` |
-| struct | message |
-| slice of scalars | `repeated`, packed |
-| slice of structs | `repeated` message |
-| `map[string]T` | `map<string, T>` |
-| `time.Time` and other string types | `string` |
-| `any`, `json.RawMessage`, types with a custom schema | `bytes` holding JSON text |
+| `float32`, `float64`                                   | `float`, `double`                    |
+| `[]byte`                                               | `bytes`                              |
+| struct                                                 | message                              |
+| slice of scalars                                       | `repeated`, packed                   |
+| slice of structs                                       | `repeated` message                   |
+| `map[string]T`                                         | `map<string, T>`                     |
+| `time.Time` and other string types                     | `string`                             |
+| `any`, `json.RawMessage`, types with a custom schema   | `bytes` holding JSON text            |
 
 - **Presence:** a pointer, `Optional`, `Nullable`, a `default` or `omitempty` makes a scalar `optional`, so a client can tell "not sent" from zero. A required scalar that is not on the wire is its zero value, and the validation tags still check it (`minLength:"1"` rejects an empty string). A missing nested message counts as missing and fails if required. A `null` is written as not sent.
 - **Lists of lists and maps of lists or maps** (`[][]int32`, `map[string][]string`, `[]map[string]int`) have no protobuf form, so each inner list or map is a message with one field, `value = 1` (`message GridItem { repeated int32 value = 1; }`). The JSON shape does not change.
@@ -505,15 +525,15 @@ gRPC needs HTTP/2 from the client to minato. A proxy must forward gRPC as such (
 
 ### Troubleshooting
 
-| You see | Cause and fix |
-| --- | --- |
-| `Unimplemented: unknown method /x.Y/Z` | The service or method name differs from the server's. Compare with `GET /api.proto`: the service is `api.GRPCService` and the method is the CamelCase `OperationID`. |
-| `InvalidArgument: invalid request message` | The client was generated from a different `api.proto`. Regenerate it and pin field numbers. |
-| `InvalidArgument: path parameter "id" is required` | A path field was left empty. |
-| the client cannot connect, or speaks HTTP/1.1 | gRPC needs HTTP/2. Check that `api.DisableGRPC` is false and that no proxy downgrades the connection. |
-| `415` or `406` on a REST protobuf call | Protobuf was removed from `api.Formats` or `api.Decoders`. |
-| a stream ends with `DeadlineExceeded` | `middleware.Timeout` or the client's deadline is shorter than the stream. Keep `Timeout` off long streams. |
-| `Unauthenticated` for a call that works over REST | Send the credential as metadata (`authorization`), not in the message. |
+| You see                                            | Cause and fix                                                                                                                                                        |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Unimplemented: unknown method /x.Y/Z`             | The service or method name differs from the server's. Compare with `GET /api.proto`: the service is `api.GRPCService` and the method is the CamelCase `OperationID`. |
+| `InvalidArgument: invalid request message`         | The client was generated from a different `api.proto`. Regenerate it and pin field numbers.                                                                          |
+| `InvalidArgument: path parameter "id" is required` | A path field was left empty.                                                                                                                                         |
+| the client cannot connect, or speaks HTTP/1.1      | gRPC needs HTTP/2. Check that `api.DisableGRPC` is false and that no proxy downgrades the connection.                                                                |
+| `415` or `406` on a REST protobuf call             | Protobuf was removed from `api.Formats` or `api.Decoders`.                                                                                                           |
+| a stream ends with `DeadlineExceeded`              | `middleware.Timeout` or the client's deadline is shorter than the stream. Keep `Timeout` off long streams.                                                           |
+| `Unauthenticated` for a call that works over REST  | Send the credential as metadata (`authorization`), not in the message.                                                                                               |
 
 ## MCP tools
 
@@ -825,10 +845,10 @@ Client-supplied `X-Forwarded-*` headers are replaced, and an unreachable upstrea
 - **A workspace, not one long page:** a sidebar with every operation by tag, filterable by text and by method, and pages for the overview, each tag, the models and the history. Links such as `/docs#op/get-users-by-id` or `#model/User` open straight at that page. `Ctrl K` / `⌘K` or `/` searches operations, models and pages; `[` and `]` step through the operations; a light and a dark theme.
 - **Overview:** title, version, description, downloads of `openapi.json` and `openapi.yaml`, counts, a server picker (`api.Spec.Servers`, or the API itself when there are none), credentials for each security scheme, the language for samples, a first request you can copy, and the operations by tag.
 - **An operation** has its reference on one side and a console on the other; drag the divider to resize. The reference has the parameters by location with types and validation rules, the body for each media type, and every response with its headers, fields and an example body, plus links to the previous and next operation.
-- **The console** has three tabs. *Try it* sends a real request from the browser: path, query and header fields, a JSON body or a form with files, the credentials; the answer shows below it with status, time, size, headers and body, and server-sent events show as they arrive. *Code* shows the same request in Shell (curl), JavaScript (fetch), Python (requests), Go (net/http) or raw HTTP, following what you typed. *History* lists what this tab has sent; open one to see its response again and send it again.
+- **The console** has three tabs. _Try it_ sends a real request from the browser: path, query and header fields, a JSON body or a form with files, the credentials; the answer shows below it with status, time, size, headers and body, and server-sent events show as they arrive. _Code_ shows the same request in Shell (curl), JavaScript (fetch), Python (requests), Go (net/http) or raw HTTP, following what you typed. _History_ lists what this tab has sent; open one to see its response again and send it again.
 - **Models** shows each model's fields, an example, and the operations that use it.
-- **gRPC** appears when the API has gRPC methods (it does, unless `api.DisableGRPC` is set). A *gRPC* page lists the service, each method with its kind (unary, server, client or bidirectional stream), and `api.proto`, which you can download or read on the page. Each method has a page of its own: the request and response messages with field numbers and types, whether it is also a REST route, and the authentication it needs. Its console sends the call from the browser as `application/grpc-web+json` (over HTTP/1.1, so a browser can do it) and shows the answer with the gRPC status (`OK`, `NOT_FOUND`...) and the metadata; a server stream shows its messages as they arrive, and a client or bidirectional stream sends the messages of a JSON list up front. The *Code* tab has the call as grpcurl, as Go with grpc-go, and as the part of `api.proto` it uses.
-- **MCP** appears when a route is marked `MCP: true`. An *MCP* page has the endpoint, how to connect Claude Code, an `mcp.json` file, the TypeScript SDK or curl, and the tools. Each tool has a page with its arguments and result schema, whether a REST route backs it, and a console that calls it with `tools/call` (opening a session first when `api.MCPSessionTTL` is set) and shows the reply, with `tool error` when the tool answered with `isError`.
+- **gRPC** appears when the API has gRPC methods (it does, unless `api.DisableGRPC` is set). A _gRPC_ page lists the service, each method with its kind (unary, server, client or bidirectional stream), and `api.proto`, which you can download or read on the page. Each method has a page of its own: the request and response messages with field numbers and types, whether it is also a REST route, and the authentication it needs. Its console sends the call from the browser as `application/grpc-web+json` (over HTTP/1.1, so a browser can do it) and shows the answer with the gRPC status (`OK`, `NOT_FOUND`...) and the metadata; a server stream shows its messages as they arrive, and a client or bidirectional stream sends the messages of a JSON list up front. The _Code_ tab has the call as grpcurl, as Go with grpc-go, and as the part of `api.proto` it uses.
+- **MCP** appears when a route is marked `MCP: true`. An _MCP_ page has the endpoint, how to connect Claude Code, an `mcp.json` file, the TypeScript SDK or curl, and the tools. Each tool has a page with its arguments and result schema, whether a REST route backs it, and a console that calls it with `tools/call` (opening a session first when `api.MCPSessionTTL` is set) and shows the reply, with `tool error` when the tool answered with `isError`.
 - `GET /docs.json` is the gRPC and MCP description the page shows (`{"grpc": {...}, "mcp": {...}}`), made from the same data that serves them. The page carries it inline; the dev server fetches it.
 - A page on another origin than the API needs `middleware.CORS`. Credentials and history stay in the tab's memory and are never stored.
 - **Size:** about 1 MB (about 340 KB with `middleware.Gzip`), embedded in the binary.
@@ -865,11 +885,11 @@ The YAML is written by a small built-in converter from the JSON, so there is sti
 The spec feeds [takumi](https://github.com/swiftlylabs/takumi), which generates typed Go and TypeScript clients. CI generates a Go SDK from the example spec and vets it, and generates a TypeScript SDK, compiles it in strict mode and runs `tests/sdk/typescript/run.mjs` against the running example (JSON, a multipart upload, a catch-all path, bearer headers, 422 and 404 as errors). The Go SDK step:
 
 ```bash
-go install github.com/swiftlylabs/takumi@v0.1.1
+go install github.com/swiftlylabs/takumi@v0.1.4
 takumi -input example/rest/openapi.json -output ./sdk -lang go
 ```
 
-How the features of this README show up in the clients (these need a takumi newer than the `v0.1.1` pinned above):
+How the features of this README show up in the clients:
 
 - **Server-sent events:** a route whose `Body` is `server.SSE` is documented as `text/event-stream`. The TypeScript method returns an `AsyncIterable<SSEEvent>` (`id`, `event`, `data`), the Go method a `*SSEStream` with `Recv()` (`io.EOF` at the end) and `Close()`.
 - **Response headers:** `header` fields of the output are documented on the response. The plain method still returns just the body. For routes that declare headers, a `<method>WithResponse` sibling also returns them as strings (`Location`, `X-Total-Count`).
