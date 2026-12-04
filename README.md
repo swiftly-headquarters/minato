@@ -427,6 +427,8 @@ To use JSON from grpc-go, register a codec named `json` (for example one built o
 
 From a browser, generate a client with `takumi -input api.proto -output ./sdk -lang typescript` and point it at the server (or leave `baseUrl` empty on the same origin). A page on another origin needs `middleware.CORS` that allows the `x-grpc-web` and `content-type` headers and exposes `grpc-status` and `grpc-message`. Browsers cannot stream a request body, so over gRPC-web only unary and server-streaming methods are usable.
 
+The generated TypeScript client takes `timeout` (milliseconds, sent as `grpc-timeout`), `onHeaders` and `onTrailers` as per-call options next to the usual `RequestInit`. A failed call throws `GrpcError` with the numeric `code`, and the validation problems of the `google.rpc.BadRequest` detail in `violations`. An aborted call is `Cancelled` (1) and a timeout `DeadlineExceeded` (4). takumi's Go client sets optional fields and oneofs through wrapper structs (`&sdk.GetUserRequest_ID{ID: 5}`), not through pointers as the `protoc-gen-go` output above does.
+
 ### Protobuf over REST
 
 Send `Content-Type: application/x-protobuf` (also `application/protobuf` and `application/vnd.google.protobuf`) and ask for `Accept: application/x-protobuf`. Only the `Body` is protobuf; path, query and header parameters stay plain HTTP. Binding, validation and the handler are the same as for JSON, and errors stay `application/problem+json`. A protobuf request with an empty body is an empty message.
@@ -866,6 +868,14 @@ The spec feeds [takumi](https://github.com/swiftly-headquarters/takumi), which g
 go install github.com/swiftly-headquarters/takumi@v0.1.1
 takumi -input example/rest/openapi.json -output ./sdk -lang go
 ```
+
+How the features of this README show up in the clients (these need a takumi newer than the `v0.1.1` pinned above):
+
+- **Server-sent events:** a route whose `Body` is `server.SSE` is documented as `text/event-stream`. The TypeScript method returns an `AsyncIterable<SSEEvent>` (`id`, `event`, `data`), the Go method a `*SSEStream` with `Recv()` (`io.EOF` at the end) and `Close()`.
+- **Response headers:** `header` fields of the output are documented on the response. The plain method still returns just the body. For routes that declare headers, a `<method>WithResponse` sibling also returns them as strings (`Location`, `X-Total-Count`).
+- **Several response types:** the plain method returns the body of the first 2xx response. `WithResponse` returns all of them as a union (`any` in Go). Declare the default status in `o.Responses` too: a `Body any` is documented as an empty schema, so it comes out as `unknown` (`any` in Go).
+- **Forms and uploads:** a slice in a `Form` struct is sent as repeated fields (`tag=a&tag=b`), a slice of files as one part per file.
+- **Errors:** TypeScript `ApiError` has the `response`, Go `*APIError` has the `Header`, so `Retry-After` is readable.
 
 ## Testing your API
 

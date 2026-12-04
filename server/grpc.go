@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -211,7 +212,11 @@ func isGRPCWeb(ct string) bool { return strings.HasPrefix(ct, "application/grpc-
 
 func grpcEscape(msg string) string {
 	if len(msg) > 2000 {
-		msg = msg[:2000]
+		n := 2000
+		for n > 0 && !utf8.RuneStart(msg[n]) {
+			n--
+		}
+		msg = msg[:n]
 	}
 	var b strings.Builder
 	for i := range len(msg) {
